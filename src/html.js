@@ -34,12 +34,13 @@ export function renderHTML() {
       /* Light Mode (macOS Native) */
       --bg: #F2F2F7;
       --card-bg: rgba(255, 255, 255, 0.78);
+      --header-bg: rgba(255, 255, 255, 0.92);
       --card-bg-hover: rgba(255, 255, 255, 0.9);
       --card-bg-solid: rgba(255, 255, 255, 0.72);
-      --card-border: rgba(255, 255, 255, 0.85);
-      --card-border-hover: rgba(255, 255, 255, 1);
-      --card-shadow: 0 10px 30px -5px rgba(0, 0, 0, 0.05), 0 1px 3px rgba(0, 0, 0, 0.03);
-      --card-shadow-hover: 0 18px 40px -8px rgba(0, 0, 0, 0.1), 0 2px 6px rgba(0, 0, 0, 0.04);
+      --card-border: rgba(0, 0, 0, 0.07);
+      --card-border-hover: rgba(0, 0, 0, 0.14);
+      --card-shadow: 0 8px 24px -6px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.04);
+      --card-shadow-hover: 0 16px 36px -8px rgba(0, 0, 0, 0.13), 0 2px 6px rgba(0, 0, 0, 0.05);
       --glass-inset: inset 0 1px 0 rgba(255, 255, 255, 0.9);
       --text-main: #1D1D1F;
       --text-muted: #6E6E73;
@@ -74,36 +75,37 @@ export function renderHTML() {
       --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
     }
 
-    @media (prefers-color-scheme: dark) {
-      :root {
-        /* macOS Dark Mode (Deep space blue-gray, never pure black) */
-        --bg: #161618;
-        --card-bg: rgba(38, 38, 42, 0.72);
-        --card-bg-hover: rgba(48, 48, 53, 0.8);
-        --card-bg-solid: rgba(38, 38, 42, 0.68);
-        --card-border: rgba(255, 255, 255, 0.09);
-        --card-border-hover: rgba(255, 255, 255, 0.18);
-        --card-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.45);
-        --card-shadow-hover: 0 22px 48px -8px rgba(0, 0, 0, 0.6);
-        --glass-inset: inset 0 1px 0 0 rgba(255, 255, 255, 0.18);
-        --text-main: #F5F5F7;
-        --text-muted: #A1A1A6;
-        --text-subtle: #8E8E93;
-        --accent: #0A84FF;
-        --accent-glow: rgba(10, 132, 255, 0.35);
-        --fill-quaternary: rgba(120, 120, 128, 0.16);
-        --fill-tertiary: rgba(120, 120, 128, 0.24);
-        --separator: rgba(255, 255, 255, 0.1);
-        --danger: #FF453A;
-        --danger-bg: rgba(255, 69, 58, 0.12);
-        --danger-border: rgba(255, 69, 58, 0.3);
-        --success: #30D158;
-        --blur-amount: 30px;
-        --sat-amount: 180%;
-        --cloud-1: rgba(10, 132, 255, 0.22);
-        --cloud-2: rgba(94, 92, 230, 0.2);
-        --cloud-3: rgba(191, 90, 242, 0.16);
-      }
+    /* Dark mode is driven by [data-theme] so the in-app toggle works,
+       while the initial value still follows the OS preference */
+    html[data-theme="dark"] {
+      /* macOS Dark Mode (Deep space blue-gray, never pure black) */
+      --bg: #161618;
+      --card-bg: rgba(38, 38, 42, 0.72);
+      --header-bg: rgba(26, 26, 29, 0.92);
+      --card-bg-hover: rgba(48, 48, 53, 0.8);
+      --card-bg-solid: rgba(38, 38, 42, 0.68);
+      --card-border: rgba(255, 255, 255, 0.09);
+      --card-border-hover: rgba(255, 255, 255, 0.18);
+      --card-shadow: 0 16px 36px -8px rgba(0, 0, 0, 0.45);
+      --card-shadow-hover: 0 22px 48px -8px rgba(0, 0, 0, 0.6);
+      --glass-inset: inset 0 1px 0 0 rgba(255, 255, 255, 0.18);
+      --text-main: #F5F5F7;
+      --text-muted: #A1A1A6;
+      --text-subtle: #8E8E93;
+      --accent: #0A84FF;
+      --accent-glow: rgba(10, 132, 255, 0.35);
+      --fill-quaternary: rgba(120, 120, 128, 0.16);
+      --fill-tertiary: rgba(120, 120, 128, 0.24);
+      --separator: rgba(255, 255, 255, 0.1);
+      --danger: #FF453A;
+      --danger-bg: rgba(255, 69, 58, 0.12);
+      --danger-border: rgba(255, 69, 58, 0.3);
+      --success: #30D158;
+      --blur-amount: 30px;
+      --sat-amount: 180%;
+      --cloud-1: rgba(10, 132, 255, 0.22);
+      --cloud-2: rgba(94, 92, 230, 0.2);
+      --cloud-3: rgba(191, 90, 242, 0.16);
     }
 
     * {
@@ -126,7 +128,10 @@ export function renderHTML() {
       font-family: var(--font);
       -webkit-font-smoothing: antialiased;
       -moz-osx-font-smoothing: grayscale;
+      /* overflow-x: hidden 会让 body 变成滚动容器，直接废掉 position: sticky；
+         clip 不创建滚动容器，既能裁掉横向溢出又能让 sticky 正常吸附 */
       overflow-x: hidden;
+      overflow-x: clip;
     }
 
     body {
@@ -202,7 +207,20 @@ export function renderHTML() {
       box-shadow: var(--glass-inset), var(--card-shadow);
     }
 
-      /* ========= App Container (max-w-6xl / 1120px) ========= */
+      /* Mask the 14px gap above the sticky header so cards never peek through */
+    body::before {
+      content: '';
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 14px;
+      background: var(--bg);
+      z-index: 39;
+      pointer-events: none;
+    }
+
+    /* ========= App Container (max-w-6xl / 1120px) ========= */
     .app-container {
       width: 100%;
       max-width: 1120px;
@@ -213,6 +231,19 @@ export function renderHTML() {
       align-items: stretch;
       gap: 16px;
       margin: 0 auto;
+    }
+
+    /* Wide monitors: a restrained bump in width, never a wall of cards */
+    @media (min-width: 1440px) {
+      .app-container {
+        max-width: 1180px;
+      }
+    }
+
+    @media (min-width: 1800px) {
+      .app-container {
+        max-width: 1280px;
+      }
     }
 
     /* Header: macOS Control Center floating bar */
@@ -229,8 +260,8 @@ export function renderHTML() {
       position: sticky;
       top: 14px;
       z-index: 40;
-      background: var(--card-bg);
-      backdrop-filter: blur(var(--blur-amount)) saturate(var(--sat-amount));
+      background: var(--header-bg);
+      backdrop-filter: blur(24px) saturate(var(--sat-amount));
       -webkit-backdrop-filter: blur(var(--blur-amount)) saturate(var(--sat-amount));
       border: 1px solid var(--card-border);
       box-shadow: var(--glass-inset), var(--card-shadow);
@@ -423,35 +454,23 @@ export function renderHTML() {
       color: var(--accent);
     }
 
-    /* ========= Desktop Split-View Workbench ========= */
+    /* ========= History Grid Workbench (full width) ========= */
     .workbench {
       display: grid;
       grid-template-columns: 1fr;
-      gap: 20px;
+      gap: 16px;
       align-items: start;
       width: 100%;
     }
 
-    @media (min-width: 1024px) {
-      .workbench {
-        grid-template-columns: 360px 1fr;
-        gap: 24px;
-      }
-    }
-
-    /* ========= Left: Quick Note Composer (Sticky) ========= */
+    /* ========= Composer: card #1 of the feed ========= */
     .composer-column {
       width: 100%;
     }
 
-    @media (min-width: 1024px) {
-      .composer-column {
-        position: sticky;
-        top: 24px;
-      }
-    }
-
     .composer-card {
+      width: 100%;
+      max-width: 100%;
       border-radius: var(--radius-2xl);
       padding: 18px;
       display: flex;
@@ -473,7 +492,7 @@ export function renderHTML() {
 
     .composer-input {
       width: 100%;
-      min-height: 200px;
+      min-height: 150px;
       background: transparent;
       border: none;
       outline: none;
@@ -694,8 +713,8 @@ export function renderHTML() {
       box-shadow: var(--glass-inset);
     }
 
-    /* ========= Bento History — True Horizontal-First Masonry ========= */
-    /* Mobile-first: single column flex stack (0,1,2,3 top-to-bottom) */
+    /* ========= Bento History — Horizontal-First Masonry ========= */
+    /* Column count is driven by JS (1 / 2 / 3); this is the shared skeleton */
     .stream-feed {
       display: flex;
       flex-direction: column;
@@ -703,7 +722,6 @@ export function renderHTML() {
       width: 100%;
     }
 
-    /* Mobile-first: column wrappers hidden (JS renders a flat list on mobile) */
     .stream-feed .masonry-col {
       flex: 1 1 0;
       min-width: 0;
@@ -712,16 +730,18 @@ export function renderHTML() {
       gap: 16px;
     }
 
-    /* Desktop: two side-by-side vertical columns, cards interleaved by JS */
+    .stream-feed .col-cards {
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    /* Tablet / desktop: side-by-side columns */
     @media (min-width: 768px) {
       .stream-feed {
-        display: flex;
         flex-direction: row;
         align-items: flex-start;
-        gap: 16px;
-      }
-      .stream-feed .masonry-col {
-        display: flex;
       }
     }
 
@@ -751,8 +771,12 @@ export function renderHTML() {
       box-shadow: var(--glass-inset), var(--card-shadow);
       transition: transform 0.25s var(--ease-apple), box-shadow 0.25s var(--ease-apple), border-color 0.25s var(--ease-apple), background-color 0.25s var(--ease-apple);
       position: relative;
-      animation: fadeIn 0.3s var(--ease-apple);
       min-width: 0;
+    }
+
+    /* 仅新插入的卡片播放入场动画，避免轮询重建时整列表反复淡入闪屏 */
+    .msg-card.card-enter {
+      animation: fadeIn 0.3s var(--ease-apple);
     }
 
     @keyframes fadeIn {
@@ -887,6 +911,21 @@ export function renderHTML() {
 
     .btn-card-action:active {
       transform: scale(0.95);
+    }
+
+    /* Narrow masonry columns: collapse the copy label, icons only */
+    .msg-card {
+      container-type: inline-size;
+    }
+
+    @container (max-width: 430px) {
+      .btn-card-action span {
+        display: none;
+      }
+      .btn-card-action {
+        padding: 0 7px;
+        gap: 0;
+      }
     }
 
     .btn-copy-card {
@@ -1598,6 +1637,19 @@ export function renderHTML() {
       .msg-card {
         overflow-x: clip;
       }
+      /* 移动端每张卡片都做 backdrop-filter 合成代价极高，长列表重绘会整页闪烁：
+         改为不透明底色，视觉几乎无损但渲染成本大幅下降 */
+      .stream-feed .msg-card {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        background: #FFFFFF !important;
+      }
+    }
+
+    @media (max-width: 767px) {
+      html[data-theme="dark"] .stream-feed .msg-card {
+        background: #1C1C1F !important;
+      }
     }
 
     /* ========= Very narrow phones (< 480px): terse status + tight cards ========= */
@@ -1621,6 +1673,14 @@ export function renderHTML() {
       }
     }
   </style>
+  <script>
+    // Apply the saved theme before first paint to avoid a white flash
+    (function () {
+      var pref = localStorage.getItem('sg_theme') || 'auto';
+      var dark = pref === 'dark' || (pref === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    })();
+  </script>
 </head>
 <body>
 
@@ -1714,6 +1774,12 @@ export function renderHTML() {
             <path d="M12 18h.01"/>
           </svg>
         </button>
+        <button class="btn btn-header-icon" id="btnTheme" title="切换外观：跟随系统 / 浅色 / 深色">
+          <svg id="themeIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/>
+            <path d="M12 3v18"/>
+          </svg>
+        </button>
         <button class="btn btn-header-icon" id="btnRefresh" title="立即刷新">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67"/>
@@ -1769,7 +1835,7 @@ export function renderHTML() {
           <div class="composer-footer">
             <div class="composer-btns">
               <!-- Hidden File Inputs -->
-              <input type="file" id="fileUploadInput" accept="text/plain, text/*, .txt, .md, .log, .json, .csv, .js, .py, .html, .css, .sql, .xml, .yaml, .yml, application/json" style="display: none;">
+              <input type="file" id="fileUploadInput" accept="*/*" style="display: none;">
               <input type="file" id="imageUploadInput" accept="image/*" style="display: none;">
 
               <!-- Upload Image Button -->
@@ -1782,14 +1848,14 @@ export function renderHTML() {
                 图片
               </button>
 
-              <!-- Upload TXT Button -->
-              <button class="btn" id="btnUploadTxt" title="上传 TXT / 文本文件">
+              <!-- Upload Any File Button (图片/PDF/PPT/Word/压缩包等) -->
+              <button class="btn" id="btnUploadTxt" title="上传任意文件：PPT / Word / PDF / 压缩包（单文件 ≤ 50MB）">
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
                   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                   <polyline points="17 8 12 3 7 8"/>
                   <line x1="12" y1="3" x2="12" y2="15"/>
                 </svg>
-                TXT
+                文件
               </button>
 
               <!-- Paste Clipboard Button -->
@@ -1812,6 +1878,7 @@ export function renderHTML() {
             </div>
           </div>
         </div>
+
       </div>
 
       <!-- Right Column: Spotlight Search + Bento History Grid -->
@@ -1836,9 +1903,18 @@ export function renderHTML() {
           </div>
         </div>
 
-        <!-- Stream Message Bento Grid -->
+        <!-- Masonry feed: the composer card sits on top of the first column -->
         <div class="stream-feed" id="streamFeed">
-          <!-- Cards rendered via JS -->
+          <div class="masonry-col" data-col="0">
+            <div class="col-composer" id="colComposer"></div>
+            <div class="col-cards"></div>
+          </div>
+          <div class="masonry-col" data-col="1">
+            <div class="col-cards"></div>
+          </div>
+          <div class="masonry-col" data-col="2">
+            <div class="col-cards"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -1937,6 +2013,13 @@ export function renderHTML() {
     const btnSend = document.getElementById('btnSend');
     const btnPasteClipboard = document.getElementById('btnPasteClipboard');
     const streamFeed = document.getElementById('streamFeed');
+
+    // Mount the composer as the first tile of the masonry feed (once)
+    (function mountComposer() {
+      const slot = document.getElementById('colComposer');
+      const composerColumn = document.querySelector('.composer-column');
+      if (slot && composerColumn) slot.appendChild(composerColumn);
+    })();
     const searchInput = document.getElementById('searchInput');
     const btnRefresh = document.getElementById('btnRefresh');
     const btnLogout = document.getElementById('btnLogout');
@@ -1965,6 +2048,8 @@ export function renderHTML() {
     const btnCloseTimeModal = document.getElementById('btnCloseTimeModal');
     const statusDot = document.getElementById('statusDot');
     const statusText = document.getElementById('statusText');
+    const btnTheme = document.getElementById('btnTheme');
+    const themeIcon = document.getElementById('themeIcon');
 
     // Lightbox DOM
     const imageLightbox = document.getElementById('imageLightbox');
@@ -2017,6 +2102,12 @@ export function renderHTML() {
     // Handle Pending Attachment (Image or Document File)
     function setPendingAttachment(file) {
       if (!file) return;
+
+      if (file.size > 50 * 1024 * 1024) {
+        showToast('单文件不能超过 50MB，当前 ' + formatBytes(file.size), 'error');
+        clearPendingAttachment();
+        return;
+      }
 
       const isImg = file.type && file.type.startsWith('image/');
       STATE.pendingAttachment = file;
@@ -2457,6 +2548,45 @@ export function renderHTML() {
     });
     btnLogout.addEventListener('click', logout);
 
+    // ===== Appearance: auto / light / dark =====
+    const THEME_KEY = 'sg_theme';
+    const THEME_ICONS = {
+      auto: '<circle cx="12" cy="12" r="9"/><path d="M12 3v18"/>',
+      light: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+      dark: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>'
+    };
+
+    function getThemePref() {
+      return localStorage.getItem(THEME_KEY) || 'auto';
+    }
+
+    function applyTheme(pref) {
+      const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const dark = pref === 'dark' || (pref === 'auto' && systemDark);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      if (themeIcon) themeIcon.innerHTML = THEME_ICONS[pref] || THEME_ICONS.auto;
+      document.querySelectorAll('meta[name="theme-color"]').forEach(m => {
+        m.setAttribute('content', dark ? '#161618' : '#F2F2F7');
+      });
+    }
+
+    if (btnTheme) {
+      btnTheme.addEventListener('click', () => {
+        const order = ['auto', 'light', 'dark'];
+        const next = order[(order.indexOf(getThemePref()) + 1) % 3];
+        localStorage.setItem(THEME_KEY, next);
+        applyTheme(next);
+        showToast(next === 'auto' ? '外观：跟随系统' : (next === 'light' ? '外观：浅色' : '外观：深色'), 'info');
+      });
+    }
+
+    applyTheme(getThemePref());
+
+    const schemeQuery = window.matchMedia('(prefers-color-scheme: dark)');
+    const onSchemeChange = () => { if (getThemePref() === 'auto') applyTheme('auto'); };
+    if (schemeQuery.addEventListener) schemeQuery.addEventListener('change', onSchemeChange);
+    else if (schemeQuery.addListener) schemeQuery.addListener(onSchemeChange);
+
     // Fetch Messages
     async function fetchMessages(silent = false) {
       if (!silent) {
@@ -2508,12 +2638,12 @@ export function renderHTML() {
       if (STATE.token) fetchMessages(true);
     });
 
-    // Re-layout history when crossing the mobile/desktop masonry breakpoint
-    let lastTwoColState = isDesktopTwoCol();
+    // Re-layout history when the responsive column count changes
+    let lastColCount = getColumnCount();
     window.addEventListener('resize', () => {
-      const now = isDesktopTwoCol();
-      if (now !== lastTwoColState) {
-        lastTwoColState = now;
+      const now = getColumnCount();
+      if (now !== lastColCount) {
+        lastColCount = now;
         if (STATE.token && STATE.messages.length > 0) renderFeed();
       }
     });
@@ -2523,6 +2653,29 @@ export function renderHTML() {
       setTimeout(() => btnRefresh.style.transform = '', 300);
       fetchMessages(false);
     });
+
+    // 带进度的文件上传（手机上大文件用 fetch 无反馈，容易误以为卡死）
+    function uploadWithProgress(formData, onProgress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/messages');
+        xhr.setRequestHeader('Authorization', 'Bearer ' + STATE.token);
+        xhr.timeout = 15 * 60 * 1000;
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable && onProgress) onProgress(Math.round(e.loaded / e.total * 100));
+        };
+        xhr.onload = () => {
+          let data = {};
+          try { data = JSON.parse(xhr.responseText); } catch (_) {}
+          if (xhr.status === 401) { logout(); reject(new Error('未授权或密码错误')); return; }
+          if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+          else reject(new Error(data.error || ('上传失败 (HTTP ' + xhr.status + ')')));
+        };
+        xhr.onerror = () => reject(new Error('网络中断，上传失败'));
+        xhr.ontimeout = () => reject(new Error('上传超时，请检查网络后重试'));
+        xhr.send(formData);
+      });
+    }
 
     // Send Message (Text, Image, or File)
     async function sendMessage() {
@@ -2543,7 +2696,12 @@ export function renderHTML() {
           if (content) {
             formData.append('content', content);
           }
-          await apiRequest('/api/messages', 'POST', formData, true);
+          const sendLabel = btnSend.lastChild;
+          showToast('正在上传 ' + STATE.pendingAttachment.name + '（' + formatBytes(STATE.pendingAttachment.size) + '），请勿关闭页面', 'info');
+          await uploadWithProgress(formData, (pct) => {
+            if (sendLabel && sendLabel.nodeType === 3) sendLabel.textContent = ' ' + pct + '%';
+          });
+          if (sendLabel && sendLabel.nodeType === 3) sendLabel.textContent = ' 发送';
           const isImg = STATE.pendingAttachment.type && STATE.pendingAttachment.type.startsWith('image/');
           showToast(isImg ? '图片已同步流转' : ('原文件 ' + STATE.pendingAttachment.name + ' 已同步流转'), 'success');
           clearPendingAttachment();
@@ -2562,6 +2720,9 @@ export function renderHTML() {
         STATE.isSubmitting = false;
         btnSend.disabled = false;
         btnSend.style.opacity = '1';
+        if (btnSend.lastChild && btnSend.lastChild.nodeType === 3 && btnSend.lastChild.textContent !== ' 发送') {
+          btnSend.lastChild.textContent = ' 发送';
+        }
       }
     }
 
@@ -2638,7 +2799,34 @@ export function renderHTML() {
     }
 
     // Render Stream Feed (Zero Emoji, Clean Monochromatic SVGs)
+    // 渲染签名：轮询拿到相同数据时直接跳过 DOM 重建（整页频繁闪烁的主因）
+    let lastRenderKey = '';
+    let renderedIds = new Set();
+
+    function buildRenderKey() {
+      const ids = STATE.messages.map(m => m.id + ':' + m.created_at + ':' + (m.file_name || '')).join(',');
+      return ids + '|' + STATE.searchQuery + '|' + (STATE.selectMode ? 'sel' : '') + '|' + getColumnCount() + 'col';
+    }
+
+    // 只同步选中态，不重建卡片（避免点选时整列闪动）
+    function syncSelectionState() {
+      document.querySelectorAll('.msg-card').forEach(card => {
+        const on = STATE.selectedIds.has(card.getAttribute('data-id'));
+        card.classList.toggle('selected', on);
+        const cb = card.querySelector('.item-select-cb');
+        if (cb) cb.checked = on;
+      });
+      updateSelectionBar();
+    }
+
     function renderFeed() {
+      const renderKey = buildRenderKey();
+      if (renderKey === lastRenderKey) {
+        syncSelectionState();
+        return;
+      }
+      lastRenderKey = renderKey;
+
       let filtered = STATE.messages;
       if (STATE.searchQuery) {
         const q = STATE.searchQuery.toLowerCase();
@@ -2652,16 +2840,8 @@ export function renderHTML() {
       }
 
       if (filtered.length === 0) {
-        streamFeed.innerHTML = \`
-          <div class="empty-state glass">
-            <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
-              <path d="M22 12h-6l-2 3h-4l-2-3H2"/>
-              <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>
-            </svg>
-            <div style="font-size: 15px; font-weight: 600; color: var(--text-main);">暂无流转记录</div>
-            <p style="font-size: 13px; color: var(--text-muted);">在上方输入文本或直接粘贴/发送图片，将在手机与电脑端实时同步</p>
-          </div>
-        \`;
+        renderedIds = new Set();
+        renderEmptyState();
         return;
       }
 
@@ -2695,7 +2875,7 @@ export function renderHTML() {
         const safeFileName = escapeHtml(fileName);
 
         return \`
-          <div class="msg-card \${isSelected ? 'selected' : ''}" data-id="\${msg.id}">
+          <div class="msg-card \${isSelected ? 'selected' : ''}\${renderedIds.size > 0 && !renderedIds.has(msg.id) ? ' card-enter' : ''}" data-id="\${msg.id}">
             <div class="msg-header">
               <div class="msg-meta">
                 \${STATE.selectMode ? \`
@@ -2774,30 +2954,53 @@ export function renderHTML() {
         \`;
       });
 
-      // Assemble layout: horizontal-first true masonry on desktop, strict single column on mobile.
-      // Uses a JS-rendered wrapper so reading order stays left→right, top→bottom by recency.
-      if (isDesktopTwoCol()) {
-        const left = [];
-        const right = [];
-        cardHtmlList.forEach((html, i) => {
-          if (i % 2 === 0) left.push(html);
-          else right.push(html);
-        });
-        streamFeed.innerHTML = \`
-          <div class="masonry-col masonry-col-left">\${left.join('')}</div>
-          <div class="masonry-col masonry-col-right">\${right.join('')}</div>
-        \`;
-      } else {
-        streamFeed.innerHTML = cardHtmlList.join('');
-      }
+      // Distribute cards into the masonry columns (horizontal-first order)
+      layoutCards(cardHtmlList);
 
+      renderedIds = new Set(STATE.messages.map(m => m.id));
       bindCardEvents();
       updateSelectionBar();
     }
 
-    // True when the desktop two-column masonry breakpoint is active
-    function isDesktopTwoCol() {
-      return window.matchMedia('(min-width: 768px)').matches;
+    // Distribute card HTML across the active masonry columns
+    function layoutCards(cardHtmlList) {
+      const colCount = getColumnCount();
+      const colEls = [...streamFeed.querySelectorAll('.masonry-col')];
+      const buckets = Array.from({ length: colCount }, () => []);
+      cardHtmlList.forEach((html, i) => buckets[i % colCount].push(html));
+
+      colEls.forEach((el, i) => {
+        const on = i < colCount;
+        el.style.display = on ? 'flex' : 'none';
+        const box = el.querySelector('.col-cards');
+        if (box) box.innerHTML = on ? (buckets[i] || []).join('') : '';
+      });
+    }
+
+    function renderEmptyState() {
+      const colEls = [...streamFeed.querySelectorAll('.masonry-col')];
+      colEls.forEach((el, i) => {
+        el.style.display = i === 0 ? 'flex' : 'none';
+        const box = el.querySelector('.col-cards');
+        if (!box) return;
+        box.innerHTML = i === 0 ? \`
+          <div class="empty-state glass">
+            <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M22 12h-6l-2 3h-4l-2-3H2"/>
+              <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>
+            </svg>
+            <div style="font-size: 15px; font-weight: 600; color: var(--text-main);">暂无流转记录</div>
+            <p style="font-size: 13px; color: var(--text-muted);">在上方输入文本或直接粘贴/发送图片，将在手机与电脑端实时同步</p>
+          </div>
+        \` : '';
+      });
+    }
+
+    // Column count for the history grid: 1 phone / 2 tablet / 3 desktop
+    function getColumnCount() {
+      if (!window.matchMedia('(min-width: 768px)').matches) return 1;
+      if (window.matchMedia('(min-width: 1280px)').matches) return 3;
+      return 2;
     }
 
     // Card Event Listeners
