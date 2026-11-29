@@ -14,3 +14,6 @@ dist/
 Thumbs.db
 temp-*
 *.sqlite
+.playwright-mcp/
+*-preview.png
+cf-light-desktop.png
