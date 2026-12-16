@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Clipboard body & top clip matching Web Apple Blue icon -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M46,32 L62,32 A2,2 0 0,1 64,34 L64,38 A2,2 0 0,1 62,40 L46,40 A2,2 0 0,1 44,38 L44,34 A2,2 0 0,1 46,32 Z"
+        android:strokeWidth="4.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M64,36 L68,36 A5,5 0 0,1 73,41 L73,71 A5,5 0 0,1 68,76 L40,76 A5,5 0 0,1 35,71 L35,41 A5,5 0 0,1 40,36 L44,36"
+        android:strokeWidth="4.2"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M46.5,58 L52,63.5 L62.5,52"
+        android:strokeWidth="4.4"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

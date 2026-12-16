@@ -1,4 +1,5 @@
 import { renderHTML } from './html.js';
+import { parseSingleByteRange } from './range.js';
 import {
   ICON_APPLE_180_B64,
   ICON_ANY_192_B64,
@@ -12,10 +13,65 @@ import {
   renderShareNotFoundPage,
 } from './share-page.js';
 
-const DEFAULT_PASSWORD = 'your_secure_password';
 const DEFAULT_SHARE_DOMAIN = '';
-const MAX_UPLOAD_BYTES = 90 * 1024 * 1024; // 90 MB (safe ceiling under Cloudflare Free 100 MB request body limit)
-const SESSION_COOKIE_NAME = 'cf_tr_session';
+const DEFAULT_MAX_UPLOAD_BYTES = 500 * 1024 * 1024; // 单文件默认上限 500 MB（>8MB 自动走 R2 分片断点续传，突破单请求 100MB 限制）
+const MULTIPART_CHUNK_SIZE = 8 * 1024 * 1024; // R2 规范要求非末片 >= 5MB，固定 8MB 兼顾断点粒度与吞吐
+
+const IMAGE_EXT_MIME_MAP = {
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  bmp: 'image/bmp',
+  avif: 'image/avif',
+  svg: 'image/svg+xml',
+  heic: 'image/heic',
+  heif: 'image/heif',
+};
+
+function classifyUploadFile(fileName, rawType) {
+  const safeName = String(fileName || 'file.bin').trim();
+  const extMatch = safeName.match(/\.([a-zA-Z0-9]+)$/);
+  const extLower = extMatch ? extMatch[1].toLowerCase() : '';
+  const rawMime = String(rawType || '').trim().toLowerCase();
+  const inferredImgMime = IMAGE_EXT_MIME_MAP[extLower] || '';
+  const isImage = rawMime.startsWith('image/') || ((!rawMime || rawMime === 'application/octet-stream') && !!inferredImgMime);
+  const mimeType = (rawMime && rawMime !== 'application/octet-stream')
+    ? rawMime
+    : (inferredImgMime || 'application/octet-stream');
+  const ext = extLower || (isImage ? 'png' : 'bin');
+  const folder = isImage ? 'images' : 'files';
+  return {
+    type: isImage ? 'image' : 'file',
+    isImage,
+    mimeType,
+    ext,
+    folder,
+  };
+}
+
+function isSafeStorageKey(fileKey) {
+  return (
+    typeof fileKey === 'string' &&
+    fileKey.length > 0 &&
+    fileKey.length < 300 &&
+    !fileKey.includes('..') &&
+    !fileKey.includes('\\') &&
+    !fileKey.includes('\0') &&
+    (fileKey.startsWith('images/') || fileKey.startsWith('files/'))
+  );
+}
+
+function getMaxUploadBytes(env) {
+  const rawBytes = Number(env?.MAX_UPLOAD_BYTES);
+  if (Number.isFinite(rawBytes) && rawBytes > 0) return rawBytes;
+  const rawMb = Number(env?.MAX_UPLOAD_MB);
+  if (Number.isFinite(rawMb) && rawMb > 0) return Math.round(rawMb * 1024 * 1024);
+  return DEFAULT_MAX_UPLOAD_BYTES;
+}
+const SESSION_COOKIE_NAME = 'cf_tr_session'; // 保持 Cookie 名与迁移会话兼容
+const ALLOWED_CSRF_HEADERS = new Set(["CF-TextRelay"]);
 const DEFAULT_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const SESSION_SLIDING_WINDOW_MS = 15 * 24 * 60 * 60 * 1000;
 const SESSION_TOUCH_INTERVAL_MS = 5 * 60 * 1000;
@@ -30,9 +86,9 @@ function jsonResponse(data, status = 200, headers = {}) {
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, If-None-Match',
-      'Access-Control-Expose-Headers': 'ETag',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, If-None-Match, Range',
+      'Access-Control-Expose-Headers': 'ETag, Content-Length, Content-Range, Accept-Ranges',
       ...headers,
     },
   });
@@ -131,7 +187,7 @@ function parseCookies(cookieHeader) {
 
 async function createShareGrantCookie(request, env, share) {
   const exp = Date.now() + 3600 * 1000;
-  const secret = `${env.AUTH_PASSWORD || DEFAULT_PASSWORD}:${share.token}:${share.passcode_salt}`;
+  const secret = `${env.AUTH_PASSWORD || env.AUTH_PASSWORD_HASH || 'share-secret'}:${share.token}:${share.passcode_salt}`;
   const sig = await hmacHex(secret, `${share.token}.${exp}`);
   const secureFlag = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
   return `cf_sg=${exp}.${sig}; Path=/s/${share.token}; HttpOnly; SameSite=Lax; Max-Age=3600${secureFlag}`;
@@ -146,7 +202,7 @@ async function hasValidShareGrant(request, env, share) {
   const exp = Number(raw.slice(0, dot));
   const sig = raw.slice(dot + 1);
   if (!Number.isFinite(exp) || exp < Date.now() || !sig) return false;
-  const secret = `${env.AUTH_PASSWORD || DEFAULT_PASSWORD}:${share.token}:${share.passcode_salt}`;
+  const secret = `${env.AUTH_PASSWORD || env.AUTH_PASSWORD_HASH || 'share-secret'}:${share.token}:${share.passcode_salt}`;
   const expected = await hmacHex(secret, `${share.token}.${exp}`);
   return timingSafeEqualStr(sig, expected);
 }
@@ -290,82 +346,97 @@ async function deleteKeysFromBucket(bucket, keys) {
   }
 }
 
-async function deleteR2Keys(env, keys, adminHost, shareHost, ctx) {
+async function deleteR2Keys(env, keys) {
   const validKeys = (keys || []).filter(Boolean);
   if (validKeys.length === 0) return;
   const primary = env.BUCKET || env.R2;
-  const legacy = env.LEGACY_BUCKET;
-  await Promise.all([
-    deleteKeysFromBucket(primary, validKeys),
-    deleteKeysFromBucket(legacy, validKeys),
-  ]);
-  if (ctx && typeof ctx.waitUntil === 'function') {
-    ctx.waitUntil(
-      Promise.all(validKeys.map((k) => purgeR2EdgeCache(k, adminHost, shareHost))).catch(() => {})
-    );
+  await deleteKeysFromBucket(primary, validKeys);
+  if (env.LEGACY_BUCKET && env.LEGACY_BUCKET !== primary) {
+    await deleteKeysFromBucket(env.LEGACY_BUCKET, validKeys);
   }
 }
 
-async function serveR2WithEdgeCache({ bucket, legacyBucket, fileKey, fallbackMime, hostname, responseHeaders, ctx }) {
-  const canCache = typeof caches !== 'undefined' && !!caches.default && hostname && hostname !== 'localhost' && hostname !== '127.0.0.1';
-  const cacheReq = canCache ? buildR2CacheRequest(hostname, fileKey) : null;
+/**
+ * 从对象存储（Cloudflare R2 主/旧桶 或 本地适配桶）流式响应文件，原生支持 HTTP Range 断点续传 (206 / 416)
+ */
+async function serveFileFromBucket({ env, bucket, fileKey, fallbackMime, rangeHeader, responseHeaders }) {
+  const candidates = [];
+  const primary = bucket || env?.BUCKET || env?.R2;
+  if (primary) candidates.push(primary);
+  if (env?.LEGACY_BUCKET && env.LEGACY_BUCKET !== primary) candidates.push(env.LEGACY_BUCKET);
+  if (candidates.length === 0) return null;
 
-  if (cacheReq) {
-    try {
-      const hit = await caches.default.match(cacheReq);
-      if (hit) {
-        const headers = new Headers(responseHeaders);
-        const ct = hit.headers.get('Content-Type') || fallbackMime || 'application/octet-stream';
-        headers.set('Content-Type', ct);
-        const cl = hit.headers.get('Content-Length');
-        if (cl) headers.set('Content-Length', cl);
-        const etag = hit.headers.get('ETag');
-        if (etag) headers.set('ETag', etag);
-        headers.set('X-Edge-Cache', 'HIT');
-        return new Response(hit.body, { status: 200, headers });
+  const backendTag = env?.STORAGE_BACKEND || (primary?.rootDir ? 'local' : 'r2');
+  const hasRange = !!(rangeHeader && typeof rangeHeader === 'string' && rangeHeader.trim().startsWith('bytes='));
+
+  for (const b of candidates) {
+    if (!hasRange) {
+      // 全量请求直接单次 GET，省掉多余的 HEAD 往返延迟
+      const object = await b.get(fileKey);
+      if (!object) continue;
+
+      const baseHeaders = new Headers(responseHeaders);
+      if (typeof object.writeHttpMetadata === 'function') {
+        object.writeHttpMetadata(baseHeaders);
       }
-    } catch (_) {}
+      if (!baseHeaders.get('Content-Type')) {
+        baseHeaders.set('Content-Type', fallbackMime || 'application/octet-stream');
+      }
+      baseHeaders.set('Accept-Ranges', 'bytes');
+      if (object.httpEtag) {
+        baseHeaders.set('ETag', object.httpEtag);
+      }
+      if (object.size != null) {
+        baseHeaders.set('Content-Length', String(object.size));
+      }
+      baseHeaders.set('X-Storage-Backend', backendTag);
+      return new Response(object.body, { status: 200, headers: baseHeaders });
+    }
+
+    const head = await b.head(fileKey);
+    if (!head) continue;
+
+    const baseHeaders = new Headers(responseHeaders);
+    if (typeof head.writeHttpMetadata === 'function') {
+      head.writeHttpMetadata(baseHeaders);
+    }
+    if (!baseHeaders.get('Content-Type')) {
+      baseHeaders.set('Content-Type', fallbackMime || 'application/octet-stream');
+    }
+    baseHeaders.set('Accept-Ranges', 'bytes');
+    if (head.httpEtag) {
+      baseHeaders.set('ETag', head.httpEtag);
+    }
+    baseHeaders.set('X-Storage-Backend', backendTag);
+
+    const parsedRange = parseSingleByteRange(rangeHeader, head.size);
+    if (parsedRange?.invalid) {
+      baseHeaders.set('Content-Range', `bytes */${head.size}`);
+      return new Response(null, { status: 416, headers: baseHeaders });
+    }
+
+    if (parsedRange) {
+      const partial = await b.get(fileKey, {
+        range: { offset: parsedRange.start, length: parsedRange.length },
+      });
+      if (!partial) continue;
+      baseHeaders.set('Content-Range', `bytes ${parsedRange.start}-${parsedRange.end}/${head.size}`);
+      baseHeaders.set('Content-Length', String(parsedRange.length));
+      return new Response(partial.body, { status: 206, headers: baseHeaders });
+    }
+
+    const object = await b.get(fileKey);
+    if (!object) continue;
+    if (object.size != null) {
+      baseHeaders.set('Content-Length', String(object.size));
+    }
+    return new Response(object.body, { status: 200, headers: baseHeaders });
   }
 
-  let object = bucket ? await bucket.get(fileKey) : null;
-  let r2Origin = 'APAC';
-  if (!object && legacyBucket) {
-    object = await legacyBucket.get(fileKey);
-    r2Origin = 'LEGACY';
-  }
-  if (!object) return null;
-
-  const headers = new Headers(responseHeaders);
-  object.writeHttpMetadata(headers);
-  if (!headers.get('Content-Type')) {
-    headers.set('Content-Type', fallbackMime || 'application/octet-stream');
-  }
-  if (object.size != null) {
-    headers.set('Content-Length', String(object.size));
-  }
-  if (object.httpEtag) {
-    headers.set('ETag', object.httpEtag);
-  }
-  headers.set('X-Edge-Cache', 'MISS');
-  headers.set('X-R2-Origin', r2Origin);
-
-  if (cacheReq && ctx && object.body && object.size != null && object.size <= MAX_EDGE_CACHE_BYTES) {
-    const [clientStream, cacheStream] = object.body.tee();
-    const cacheHeaders = new Headers();
-    cacheHeaders.set('Content-Type', headers.get('Content-Type'));
-    cacheHeaders.set('Content-Length', String(object.size));
-    if (object.httpEtag) cacheHeaders.set('ETag', object.httpEtag);
-    cacheHeaders.set('Cache-Control', 'public, max-age=604800, immutable');
-    ctx.waitUntil(
-      caches.default.put(cacheReq, new Response(cacheStream, { status: 200, headers: cacheHeaders })).catch(() => {})
-    );
-    return new Response(clientStream, { status: 200, headers });
-  }
-
-  return new Response(object.body, { status: 200, headers });
+  return null;
 }
 
-async function ensureTable(db, force = false) {
+export async function ensureTable(db, force = false) {
   if (!force) return;
   if (schemaEnsured) return;
   try {
@@ -380,10 +451,13 @@ async function ensureTable(db, force = false) {
           file_size INTEGER,
           mime_type TEXT,
           pinned INTEGER DEFAULT 0,
+          starred INTEGER DEFAULT 0,
           created_at INTEGER NOT NULL
         )
       `),
       db.prepare(`CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(created_at DESC)`),
+      db.prepare(`CREATE INDEX IF NOT EXISTS idx_messages_pinned_created ON messages(pinned DESC, created_at DESC)`),
+      db.prepare(`CREATE INDEX IF NOT EXISTS idx_messages_starred_created ON messages(starred DESC, created_at DESC)`),
       db.prepare(`
         CREATE TABLE IF NOT EXISTS shares (
           token TEXT PRIMARY KEY,
@@ -434,6 +508,49 @@ async function ensureTable(db, force = false) {
   } catch (e) {
     console.error('Failed to auto-init schema:', e);
   }
+}
+
+const DATA_REV_KEY = 'data_rev';
+
+function parseDataRev(raw) {
+  if (!raw || typeof raw !== 'string') return { rev: '', nextExp: 0 };
+  const [revPart, expPart] = raw.split('|');
+  const nextExp = parseInt(expPart || '0', 10) || 0;
+  return { rev: (revPart || '').trim(), nextExp };
+}
+
+function makeRevToken(now = Date.now()) {
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  const rand = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${now}_${rand}`;
+}
+
+async function readDataRev(db) {
+  try {
+    const row = await db.prepare('SELECT value FROM app_config WHERE key = ?').bind(DATA_REV_KEY).first();
+    return parseDataRev(row?.value);
+  } catch (_) {
+    return { rev: '', nextExp: 0 };
+  }
+}
+
+async function writeDataRev(db, rev, nextExp = 0, now = Date.now()) {
+  const val = `${rev}|${nextExp || 0}`;
+  try {
+    await db.prepare(
+      'INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES (?, ?, ?)'
+    ).bind(DATA_REV_KEY, val, now).run();
+  } catch (_) {}
+  return { rev, nextExp: nextExp || 0 };
+}
+
+/**
+ * 所有变更 messages / shares 的写路径调用，递增单行主键版本号以支持 1 行点查短路 304
+ */
+async function bumpDataRevision(db) {
+  const now = Date.now();
+  return writeDataRev(db, makeRevToken(now), 0, now);
 }
 
 // 256-bit CSPRNG opaque session token
@@ -502,7 +619,9 @@ async function verifyMasterPassword(inputPassword, db, env) {
   if (storedHash) {
     return verifyPasswordPBKDF2(inputPassword, storedHash);
   }
-  const expectedPassword = env.AUTH_PASSWORD || DEFAULT_PASSWORD;
+  // 严格 fail-closed：未配置密码且无数据库哈希时一律拒绝登录，绝不回退弱默认口令
+  const expectedPassword = env.AUTH_PASSWORD || '';
+  if (!expectedPassword) return false;
   return timingSafeEqualStr(inputPassword, expectedPassword);
 }
 
@@ -584,7 +703,7 @@ function isSameOriginCsrfSafe(request) {
   const method = request.method.toUpperCase();
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return true;
   const xrw = request.headers.get('X-Requested-With') || '';
-  if (xrw !== 'CF-TextRelay') return false;
+  if (!ALLOWED_CSRF_HEADERS.has(xrw)) return false;
   const url = new URL(request.url);
   const origin = request.headers.get('Origin');
   if (origin && origin !== url.origin) return false;
@@ -705,7 +824,17 @@ async function handleShareHostRequest(request, env, url, ctx = null) {
     WHERE s.token = ?
   `).bind(token).first();
 
-  if (!joined || !isShareActive(joined)) {
+  const rangeHdrEarly = (request.headers.get('Range') || '').trim();
+  const isResumeContinuation = subAction === 'raw' && method === 'GET' && /^bytes=[1-9]\d*-/i.test(rangeHdrEarly);
+  const allowResumeOnExhausted = Boolean(
+    joined &&
+    !(joined.expires_at && joined.expires_at <= Date.now()) &&
+    isResumeContinuation &&
+    joined.max_downloads > 0 &&
+    joined.download_count === joined.max_downloads
+  );
+
+  if (!joined || (!isShareActive(joined) && !allowResumeOnExhausted)) {
     return shareNotFoundResponse();
   }
 
@@ -814,8 +943,10 @@ async function handleShareHostRequest(request, env, url, ctx = null) {
   if (subAction === 'raw' && method === 'GET') {
     const isInline = url.searchParams.get('inline') === '1';
 
-    // Atomically enforce download limits on actual downloads; async counter for unlimited shares
-    if (!isInline) {
+    // Atomically enforce download limits on initial download (skip counting on Range resume start > 0)
+    const rangeHdr = (request.headers.get('Range') || '').trim();
+    const isResumeContinuation = /^bytes=[1-9]\d*-/i.test(rangeHdr);
+    if (!isInline && !isResumeContinuation) {
       if (share.max_downloads > 0) {
         const res = await db.prepare(
           'UPDATE shares SET download_count = download_count + 1 WHERE token = ? AND download_count < max_downloads'
@@ -823,10 +954,14 @@ async function handleShareHostRequest(request, env, url, ctx = null) {
         if (!res.meta || res.meta.changes !== 1) {
           return shareNotFoundResponse();
         }
+        const revTask = bumpDataRevision(db).catch(() => {});
+        if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(revTask);
+        else await revTask;
       } else {
-        const countUpdate = db.prepare(
-          'UPDATE shares SET download_count = download_count + 1 WHERE token = ?'
-        ).bind(token).run().catch(() => {});
+        const countUpdate = Promise.all([
+          db.prepare('UPDATE shares SET download_count = download_count + 1 WHERE token = ?').bind(token).run(),
+          bumpDataRevision(db),
+        ]).catch(() => {});
         if (ctx && typeof ctx.waitUntil === 'function') {
           ctx.waitUntil(countUpdate);
         } else {
@@ -835,26 +970,24 @@ async function handleShareHostRequest(request, env, url, ctx = null) {
       }
     }
 
-    // R2-backed image or raw file (edge-cached at nearest POP after share verification)
+    // Local-bucket-backed image or raw file (streaming + HTTP Range resume)
     if (msg.file_key) {
       if (msg.file_key.includes('..') || (!msg.file_key.startsWith('images/') && !msg.file_key.startsWith('files/'))) {
         return shareNotFoundResponse();
       }
       const bucket = env.BUCKET || env.R2;
-      const legacyBucket = env.LEGACY_BUCKET;
-      if (!bucket && !legacyBucket) return shareNotFoundResponse();
+      if (!bucket && !env.LEGACY_BUCKET) return shareNotFoundResponse();
 
       const disposition = isInline && isImage ? 'inline' : 'attachment';
-      const resp = await serveR2WithEdgeCache({
+      const resp = await serveFileFromBucket({
+        env,
         bucket,
-        legacyBucket,
         fileKey: msg.file_key,
         fallbackMime: msg.mime_type,
-        hostname: url.hostname,
+        rangeHeader: request.headers.get('Range'),
         responseHeaders: guestSecurityHeaders({
           'Content-Disposition': buildContentDisposition(disposition, downloadName),
         }),
-        ctx,
       });
       return resp || shareNotFoundResponse();
     }
@@ -913,9 +1046,9 @@ export default {
         status: 204,
         headers: {
           'Access-Control-Allow-Origin': '*',
-          'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, If-None-Match',
-          'Access-Control-Expose-Headers': 'ETag',
+          'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+          'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Requested-With, If-None-Match, Range',
+          'Access-Control-Expose-Headers': 'ETag, Content-Length, Content-Range, Accept-Ranges',
           'Access-Control-Max-Age': '86400',
         },
       });
@@ -931,7 +1064,8 @@ export default {
 
     // Serve Frontend HTML SPA
     if (path === '/' || path === '/index.html') {
-      return new Response(renderHTML({ shareDomain }), {
+      const maxUploadMb = Math.round(getMaxUploadBytes(env) / (1024 * 1024));
+      return new Response(renderHTML({ shareDomain, maxUploadMb }), {
         headers: {
           'Content-Type': 'text/html; charset=utf-8',
           'Cache-Control': 'no-cache, must-revalidate',
@@ -961,7 +1095,7 @@ export default {
     if (path === '/manifest.json') {
       const manifest = {
         id: '/',
-        name: 'CF-TextRelay',
+        name: "CF-TextRelay",
         short_name: 'TextRelay',
         description: '极速、优雅的个人跨端文本、图片与文件剪贴板中转站',
         lang: 'zh-CN',
@@ -1030,7 +1164,7 @@ export default {
     // PWA Service Worker
     if (path === '/sw.js') {
       const swCode = `
-const SHELL_CACHE = 'cf-textrelay-shell-v3.4.3';
+const SHELL_CACHE = 'cf-textrelay-shell-v5.0.2';
 const MEDIA_CACHE = 'cf-textrelay-media-v1';
 const SHARE_CACHE = 'cf-textrelay-share-v1';
 const SHELL_ASSETS = [
@@ -1213,7 +1347,11 @@ self.addEventListener('fetch', (e) => {
 
     // Health check
     if (path === '/api/health') {
-      return jsonResponse({ status: 'ok', time: Date.now() });
+      return jsonResponse({
+        status: 'ok',
+        backend: env.STORAGE_BACKEND || 'local',
+        time: Date.now(),
+      });
     }
 
     // Auth v2 Endpoints (/api/auth/*)
@@ -1426,6 +1564,162 @@ self.addEventListener('fetch', (e) => {
       return jsonResponse({ success: false, error: 'Not Found' }, 404);
     }
 
+    // Protected Multipart Upload Endpoints (/api/uploads/* - Resumable R2 Chunked Upload up to 500MB)
+    if (path.startsWith('/api/uploads/')) {
+      const db = env.DB || env.info_db;
+      const auth = await verifyAuth(request, env, db, ctx);
+      if (!auth) {
+        return jsonResponse({ success: false, error: '会话已失效，请重新解锁' }, 401);
+      }
+      const bucket = env.BUCKET || env.R2;
+      if (!bucket || typeof bucket.createMultipartUpload !== 'function') {
+        return jsonResponse({ success: false, error: '当前存储后端不支持分片断点续传' }, 501);
+      }
+
+      // POST /api/uploads/init
+      if (path === '/api/uploads/init' && method === 'POST') {
+        try {
+          const body = await request.json();
+          const fileName = String(body.file_name || '').trim();
+          const fileSize = Number(body.file_size || 0);
+          const rawMime = String(body.mime_type || '').trim();
+          if (!fileName || !Number.isFinite(fileSize) || fileSize <= 0) {
+            return jsonResponse({ success: false, error: '无效的文件元数据' }, 400);
+          }
+          const maxBytes = getMaxUploadBytes(env);
+          if (fileSize > maxBytes) {
+            const maxMb = Math.round(maxBytes / (1024 * 1024));
+            return jsonResponse({ success: false, error: `单文件大小不能超过 ${maxMb}MB` }, 400);
+          }
+          const info = classifyUploadFile(fileName, rawMime);
+          const createdAt = Date.now();
+          const fileKey = `${info.folder}/${createdAt}-${crypto.randomUUID().slice(0, 8)}.${info.ext}`;
+          const mpu = await bucket.createMultipartUpload(fileKey, {
+            httpMetadata: { contentType: info.mimeType },
+          });
+          return jsonResponse({
+            success: true,
+            upload_id: mpu.uploadId,
+            file_key: mpu.key,
+            chunk_size: MULTIPART_CHUNK_SIZE,
+            type: info.type,
+            mime_type: info.mimeType,
+          });
+        } catch (err) {
+          return jsonResponse({ success: false, error: err.message }, 500);
+        }
+      }
+
+      // PUT /api/uploads/part?upload_id=...&key=...&part_number=1
+      if (path === '/api/uploads/part' && method === 'PUT') {
+        try {
+          const uploadId = (url.searchParams.get('upload_id') || '').trim();
+          const fileKey = (url.searchParams.get('key') || '').trim();
+          const partNumber = parseInt(url.searchParams.get('part_number') || '0', 10);
+          if (!uploadId || !isSafeStorageKey(fileKey) || !Number.isFinite(partNumber) || partNumber < 1 || partNumber > 10000) {
+            return jsonResponse({ success: false, error: '无效的分片参数' }, 400);
+          }
+          if (!request.body) {
+            return jsonResponse({ success: false, error: '分片内容为空' }, 400);
+          }
+          const mpu = bucket.resumeMultipartUpload(fileKey, uploadId);
+          const uploadedPart = await mpu.uploadPart(partNumber, request.body);
+          return jsonResponse({
+            success: true,
+            partNumber: uploadedPart.partNumber,
+            etag: uploadedPart.etag,
+          });
+        } catch (err) {
+          return jsonResponse({ success: false, error: err.message || '分片上传失败' }, 400);
+        }
+      }
+
+      // POST /api/uploads/complete
+      if (path === '/api/uploads/complete' && method === 'POST') {
+        try {
+          const body = await request.json();
+          const uploadId = String(body.upload_id || '').trim();
+          const fileKey = String(body.file_key || '').trim();
+          const fileName = String(body.file_name || '').trim() || 'file.bin';
+          const fileSize = Math.max(0, Number(body.file_size || 0));
+          const rawMime = String(body.mime_type || '').trim();
+          const caption = String(body.content || '').trim();
+          const rawParts = Array.isArray(body.parts) ? body.parts : [];
+
+          if (!uploadId || !isSafeStorageKey(fileKey) || rawParts.length === 0) {
+            return jsonResponse({ success: false, error: '缺少合并分片所需参数' }, 400);
+          }
+          const maxBytes = getMaxUploadBytes(env);
+          if (fileSize > maxBytes) {
+            return jsonResponse({ success: false, error: '文件超出大小上限' }, 400);
+          }
+
+          const partMap = new Map();
+          for (const p of rawParts) {
+            const num = Number(p?.partNumber);
+            const etag = String(p?.etag || '').trim();
+            if (Number.isFinite(num) && num >= 1 && etag) {
+              partMap.set(num, { partNumber: num, etag });
+            }
+          }
+          const sortedParts = Array.from(partMap.values()).sort((a, b) => a.partNumber - b.partNumber);
+          if (sortedParts.length === 0) {
+            return jsonResponse({ success: false, error: '分片列表为空' }, 400);
+          }
+
+          const mpu = bucket.resumeMultipartUpload(fileKey, uploadId);
+          const obj = await mpu.complete(sortedParts);
+          const finalSize = Number(obj?.size || fileSize);
+          const info = classifyUploadFile(fileName, rawMime);
+          const id = crypto.randomUUID();
+          const createdAt = Date.now();
+
+          await db.prepare(`
+            INSERT INTO messages (id, content, type, file_key, file_name, file_size, mime_type, pinned, starred, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
+          `).bind(id, caption, info.type, fileKey, fileName, finalSize, info.mimeType, createdAt).run();
+          await bumpDataRevision(db);
+
+          return jsonResponse({
+            success: true,
+            message: {
+              id,
+              content: caption,
+              type: info.type,
+              file_key: fileKey,
+              file_name: fileName,
+              file_size: finalSize,
+              mime_type: info.mimeType,
+              pinned: 0,
+              starred: 0,
+              shares: [],
+              share_count: 0,
+              created_at: createdAt,
+            },
+          });
+        } catch (err) {
+          return jsonResponse({ success: false, error: err.message || '合并分片失败' }, 500);
+        }
+      }
+
+      // POST /api/uploads/abort
+      if (path === '/api/uploads/abort' && method === 'POST') {
+        try {
+          const body = await request.json();
+          const uploadId = String(body.upload_id || '').trim();
+          const fileKey = String(body.file_key || '').trim();
+          if (uploadId && isSafeStorageKey(fileKey)) {
+            await bucket.resumeMultipartUpload(fileKey, uploadId).abort().catch(() => {});
+          }
+          return jsonResponse({ success: true });
+        } catch (_) {
+          return jsonResponse({ success: true });
+        }
+      }
+
+      return jsonResponse({ success: false, error: 'Not Found' }, 404);
+    }
+
     // Protected File Serving (Admin, edge-cached at nearest POP after session auth)
     if (path.startsWith('/api/files/')) {
       const db = env.DB || env.info_db;
@@ -1435,9 +1729,8 @@ self.addEventListener('fetch', (e) => {
       }
 
       const bucket = env.BUCKET || env.R2;
-      const legacyBucket = env.LEGACY_BUCKET;
-      if (!bucket && !legacyBucket) {
-        return jsonResponse({ success: false, error: '未检测到 R2 存储桶绑定 (BUCKET)' }, 500);
+      if (!bucket && !env.LEGACY_BUCKET) {
+        return jsonResponse({ success: false, error: '未检测到对象存储绑定 (BUCKET)' }, 500);
       }
 
       const fileKey = decodeURIComponent(path.slice('/api/files/'.length));
@@ -1458,14 +1751,13 @@ self.addEventListener('fetch', (e) => {
         if (downloadName) {
           extraHeaders['Content-Disposition'] = buildContentDisposition('attachment', downloadName);
         }
-        const resp = await serveR2WithEdgeCache({
+        const resp = await serveFileFromBucket({
+          env,
           bucket,
-          legacyBucket,
           fileKey,
           fallbackMime: 'application/octet-stream',
-          hostname: url.hostname,
+          rangeHeader: request.headers.get('Range'),
           responseHeaders: extraHeaders,
-          ctx,
         });
         if (!resp) {
           return jsonResponse({ success: false, error: '文件不存在或已被删除' }, 404);
@@ -1519,6 +1811,7 @@ self.addEventListener('fetch', (e) => {
       if (path === '/api/shares/revoke-all' && method === 'POST') {
         try {
           await db.prepare('DELETE FROM shares').run();
+          await bumpDataRevision(db);
           return jsonResponse({ success: true });
         } catch (err) {
           return jsonResponse({ success: false, error: err.message }, 500);
@@ -1580,6 +1873,7 @@ self.addEventListener('fetch', (e) => {
             expiresAt,
             now
           ).run();
+          await bumpDataRevision(db);
 
           return jsonResponse({
             success: true,
@@ -1610,6 +1904,7 @@ self.addEventListener('fetch', (e) => {
         }
         try {
           await db.prepare('DELETE FROM shares WHERE token = ?').bind(token).run();
+          await bumpDataRevision(db);
           return jsonResponse({ success: true });
         } catch (err) {
           return jsonResponse({ success: false, error: err.message }, 500);
@@ -1635,15 +1930,57 @@ self.addEventListener('fetch', (e) => {
         return jsonResponse({ success: false, error: '会话已失效，请重新解锁' }, 401);
       }
 
-      // GET /api/messages (with active share index attached + weak ETag)
+      // GET /api/messages (1 行主键 data_rev 短路 304 + 默认首屏 1000 条 + 复合索引 + 全库分类统计)
       if (path === '/api/messages' && method === 'GET') {
         try {
-          const limit = Math.min(parseInt(url.searchParams.get('limit') || '200', 10), 500);
+          const rawLimit = (url.searchParams.get('limit') || '1000').trim().toLowerCase();
+          const limit = (rawLimit === 'all' || rawLimit === '0')
+            ? 10000
+            : Math.min(Math.max(parseInt(rawLimit, 10) || 1000, 1), 10000);
+          const offset = Math.max(0, parseInt(url.searchParams.get('offset') || '0', 10) || 0);
           const now = Date.now();
-          const [{ results: msgRows }, { results: shareRows }] = await Promise.all([
+          const ifNoneMatch = (request.headers.get('If-None-Match') || '').trim();
+
+          // 第一步：仅主键点查 1 行 app_config('data_rev')，命中直接秒回 304（避免扫全表烧 D1 行读取限额）
+          let revState = await readDataRev(db);
+          const shareExpired = revState.nextExp > 0 && now >= revState.nextExp;
+          if (revState.rev && !shareExpired && ifNoneMatch) {
+            const fastEtag = `W/"r2-${revState.rev}-${offset}-${limit}"`;
+            if (ifNoneMatch === fastEtag) {
+              return new Response(null, {
+                status: 304,
+                headers: {
+                  ETag: fastEtag,
+                  'Cache-Control': 'no-cache',
+                  'X-D1-Short-Circuit': '1',
+                  'Access-Control-Allow-Origin': '*',
+                  'Access-Control-Expose-Headers': 'ETag',
+                },
+              });
+            }
+          }
+
+          // 若限时外链刚到期，顺手异步清理过期僵尸行，保持 shares 表极小
+          if (shareExpired) {
+            const pruneTask = db.prepare(
+              'DELETE FROM shares WHERE (expires_at IS NOT NULL AND expires_at <= ?) OR (max_downloads > 0 AND download_count >= max_downloads)'
+            ).bind(now).run().catch(() => {});
+            if (ctx && typeof ctx.waitUntil === 'function') ctx.waitUntil(pruneTask);
+            else await pruneTask;
+          }
+
+          const [countRow, { results: msgRows }, { results: shareRows }] = await Promise.all([
+            db.prepare(`
+              SELECT
+                COUNT(*) AS total,
+                SUM(CASE WHEN type = 'image' OR content LIKE 'data:image/%' THEN 1 ELSE 0 END) AS image_count,
+                SUM(CASE WHEN type = 'file' OR (file_key IS NOT NULL AND COALESCE(type, '') != 'image' AND content NOT LIKE 'data:image/%') THEN 1 ELSE 0 END) AS file_count,
+                SUM(CASE WHEN COALESCE(starred, 0) = 1 THEN 1 ELSE 0 END) AS starred_count
+              FROM messages
+            `).first(),
             db.prepare(
-              'SELECT id, content, type, file_key, file_name, file_size, mime_type, COALESCE(pinned, 0) AS pinned, created_at FROM messages ORDER BY COALESCE(pinned, 0) DESC, created_at DESC LIMIT ?'
-            ).bind(limit).all(),
+              'SELECT id, content, type, file_key, file_name, file_size, mime_type, COALESCE(pinned, 0) AS pinned, COALESCE(starred, 0) AS starred, created_at FROM messages ORDER BY pinned DESC, created_at DESC LIMIT ? OFFSET ?'
+            ).bind(limit, offset).all(),
             db.prepare(`
               SELECT token, message_id, title, encoding, max_downloads, download_count, expires_at, created_at,
                 CASE WHEN passcode_hash IS NOT NULL THEN 1 ELSE 0 END AS has_passcode
@@ -1654,19 +1991,37 @@ self.addEventListener('fetch', (e) => {
             `).bind(now).all(),
           ]);
 
-          const sigParts = [
-            (msgRows || []).map((m) => `${m.id}:${m.pinned}:${m.created_at}`).join(','),
-            (shareRows || []).map((s) => `${s.token}:${s.download_count}:${s.expires_at || 0}`).join(','),
-          ];
-          const etagHash = (await sha256Hex(sigParts.join('|'))).slice(0, 16);
-          const etag = `W/"${etagHash}"`;
-          const ifNoneMatch = (request.headers.get('If-None-Match') || '').trim();
+          const totalCount = Number(countRow?.total ?? (msgRows || []).length);
+          const imageCount = Number(countRow?.image_count || 0);
+          const fileCount = Number(countRow?.file_count || 0);
+          const starredCount = Number(countRow?.starred_count || 0);
+          const textCount = Math.max(0, totalCount - imageCount - fileCount);
+          const typeCounts = { text: textCount, image: imageCount, file: fileCount, starred: starredCount };
+          const hasMore = (offset + (msgRows || []).length) < totalCount;
+
+          // 计算活跃外链中最早的到期时间，写入 data_rev 供后续 304 精准过期判断
+          let earliestShareExp = 0;
+          for (const s of shareRows || []) {
+            if (s.expires_at && s.expires_at > now) {
+              if (earliestShareExp === 0 || s.expires_at < earliestShareExp) {
+                earliestShareExp = Number(s.expires_at);
+              }
+            }
+          }
+          if (!revState.rev || shareExpired) {
+            revState = await writeDataRev(db, makeRevToken(now), earliestShareExp, now);
+          } else if (revState.nextExp !== earliestShareExp) {
+            revState = await writeDataRev(db, revState.rev, earliestShareExp, now);
+          }
+
+          const etag = `W/"r2-${revState.rev}-${offset}-${limit}"`;
           if (ifNoneMatch && ifNoneMatch === etag) {
             return new Response(null, {
               status: 304,
               headers: {
                 ETag: etag,
                 'Cache-Control': 'no-cache',
+                'X-D1-Short-Circuit': '0',
                 'Access-Control-Allow-Origin': '*',
                 'Access-Control-Expose-Headers': 'ETag',
               },
@@ -1692,11 +2047,16 @@ self.addEventListener('fetch', (e) => {
           return jsonResponse(
             {
               messages,
+              total_count: totalCount,
+              type_counts: typeCounts,
+              offset,
+              limit,
+              has_more: hasMore,
               share_domain: shareDomain,
               active_shares_total: (shareRows || []).length,
             },
             200,
-            { ETag: etag, 'Cache-Control': 'no-cache' }
+            { ETag: etag, 'Cache-Control': 'no-cache', 'X-D1-Short-Circuit': '0' }
           );
         } catch (err) {
           return jsonResponse({ success: false, error: err.message }, 500);
@@ -1724,38 +2084,23 @@ self.addEventListener('fetch', (e) => {
             const file = formData.get('file');
 
             if (file && typeof file === 'object' && file.name) {
-              if (file.size > MAX_UPLOAD_BYTES) {
-                return jsonResponse({ success: false, error: '单文件大小不能超过 90MB' }, 400);
+              const maxBytes = getMaxUploadBytes(env);
+              if (file.size > maxBytes) {
+                const maxMb = Math.round(maxBytes / (1024 * 1024));
+                return jsonResponse({ success: false, error: `单文件大小不能超过 ${maxMb}MB` }, 400);
               }
-              const extMatch = file.name.match(/\.([a-zA-Z0-9]+)$/);
-              const extLower = extMatch ? extMatch[1].toLowerCase() : '';
-              const IMAGE_EXT_MIME = {
-                png: 'image/png',
-                jpg: 'image/jpeg',
-                jpeg: 'image/jpeg',
-                webp: 'image/webp',
-                gif: 'image/gif',
-                bmp: 'image/bmp',
-                avif: 'image/avif',
-                svg: 'image/svg+xml',
-                heic: 'image/heic',
-                heif: 'image/heif',
-              };
-              const rawMime = (file.type || '').trim().toLowerCase();
-              const inferredImgMime = IMAGE_EXT_MIME[extLower] || '';
-              const isImage = rawMime.startsWith('image/') || ((!rawMime || rawMime === 'application/octet-stream') && !!inferredImgMime);
-              mimeType = (rawMime && rawMime !== 'application/octet-stream')
-                ? rawMime
-                : (inferredImgMime || 'application/octet-stream');
-              type = isImage ? 'image' : 'file';
+              const info = classifyUploadFile(file.name, file.type);
+              mimeType = info.mimeType;
+              const isImage = info.isImage;
+              type = info.type;
               fileName = file.name;
               fileSize = file.size;
 
               if (bucket) {
-                const ext = extLower || (isImage ? 'png' : 'bin');
-                const folder = isImage ? 'images' : 'files';
-                fileKey = `${folder}/${createdAt}-${crypto.randomUUID().slice(0, 8)}.${ext}`;
-                await bucket.put(fileKey, file.stream(), {
+                fileKey = `${info.folder}/${createdAt}-${crypto.randomUUID().slice(0, 8)}.${info.ext}`;
+                // 本地 fs 适配器走流式落盘省内存；Cloudflare R2 直接传 File(Blob) 携带精确长度，避免 ReadableStream KnownLength 报错
+                const putPayload = bucket.rootDir ? file.stream() : file;
+                await bucket.put(fileKey, putPayload, {
                   httpMetadata: { contentType: mimeType },
                 });
               } else {
@@ -1789,8 +2134,8 @@ self.addEventListener('fetch', (e) => {
           }
 
           await db.prepare(`
-            INSERT INTO messages (id, content, type, file_key, file_name, file_size, mime_type, pinned, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
+            INSERT INTO messages (id, content, type, file_key, file_name, file_size, mime_type, pinned, starred, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, ?)
           `).bind(
             id,
             content,
@@ -1801,6 +2146,7 @@ self.addEventListener('fetch', (e) => {
             mimeType,
             createdAt
           ).run();
+          await bumpDataRevision(db);
 
           return jsonResponse({
             success: true,
@@ -1813,11 +2159,33 @@ self.addEventListener('fetch', (e) => {
               file_size: fileSize,
               mime_type: mimeType,
               pinned: 0,
+              starred: 0,
               shares: [],
               share_count: 0,
               created_at: createdAt,
             },
           });
+        } catch (err) {
+          return jsonResponse({ success: false, error: err.message }, 500);
+        }
+      }
+
+      // POST /api/messages/:id/star - Toggle favorite/star status
+      if (path.endsWith('/star') && method === 'POST') {
+        const parts = path.split('/');
+        const id = parts[3];
+        if (!id) {
+          return jsonResponse({ success: false, error: '缺少消息 ID' }, 400);
+        }
+        try {
+          const row = await db.prepare('SELECT COALESCE(starred, 0) AS starred FROM messages WHERE id = ?').bind(id).first();
+          if (!row) {
+            return jsonResponse({ success: false, error: '记录不存在' }, 404);
+          }
+          const nextStarred = row.starred ? 0 : 1;
+          await db.prepare('UPDATE messages SET starred = ? WHERE id = ?').bind(nextStarred, id).run();
+          await bumpDataRevision(db);
+          return jsonResponse({ success: true, starred: nextStarred });
         } catch (err) {
           return jsonResponse({ success: false, error: err.message }, 500);
         }
@@ -1837,6 +2205,7 @@ self.addEventListener('fetch', (e) => {
           }
           const nextPinned = row.pinned ? 0 : 1;
           await db.prepare('UPDATE messages SET pinned = ? WHERE id = ?').bind(nextPinned, id).run();
+          await bumpDataRevision(db);
           return jsonResponse({ success: true, pinned: nextPinned });
         } catch (err) {
           return jsonResponse({ success: false, error: err.message }, 500);
@@ -1858,6 +2227,7 @@ self.addEventListener('fetch', (e) => {
 
           await db.prepare('DELETE FROM shares WHERE message_id = ?').bind(id).run();
           await db.prepare('DELETE FROM messages WHERE id = ?').bind(id).run();
+          await bumpDataRevision(db);
           return jsonResponse({ success: true });
         } catch (err) {
           return jsonResponse({ success: false, error: err.message }, 500);
@@ -1894,6 +2264,7 @@ self.addEventListener('fetch', (e) => {
             await db.prepare(`DELETE FROM shares WHERE message_id IN (${placeholders})`).bind(...chunk).run();
             await db.prepare(`DELETE FROM messages WHERE id IN (${placeholders})`).bind(...chunk).run();
           }
+          await bumpDataRevision(db);
 
           return jsonResponse({ success: true, count: ids.length });
         } catch (err) {
@@ -1926,10 +2297,10 @@ self.addEventListener('fetch', (e) => {
             cutoff = now - 365 * 24 * 60 * 60 * 1000;
             label = '最近 1 年内';
           } else if (range === 'all') {
-            const pinClause = includePinned ? '' : ' WHERE COALESCE(pinned, 0) = 0';
+            const pinClause = includePinned ? '' : ' WHERE COALESCE(pinned, 0) = 0 AND COALESCE(starred, 0) = 0';
             const r2Clause = includePinned
               ? 'SELECT file_key FROM messages WHERE file_key IS NOT NULL'
-              : 'SELECT file_key FROM messages WHERE COALESCE(pinned, 0) = 0 AND file_key IS NOT NULL';
+              : 'SELECT file_key FROM messages WHERE COALESCE(pinned, 0) = 0 AND COALESCE(starred, 0) = 0 AND file_key IS NOT NULL';
 
             if (hasBucket) {
               const { results } = await db.prepare(r2Clause).all();
@@ -1941,12 +2312,13 @@ self.addEventListener('fetch', (e) => {
             if (includePinned) {
               await db.prepare('DELETE FROM shares').run();
             } else {
-              await db.prepare('DELETE FROM shares WHERE message_id IN (SELECT id FROM messages WHERE COALESCE(pinned, 0) = 0)').run();
+              await db.prepare('DELETE FROM shares WHERE message_id IN (SELECT id FROM messages WHERE COALESCE(pinned, 0) = 0 AND COALESCE(starred, 0) = 0)').run();
             }
             await db.prepare(`DELETE FROM messages${pinClause}`).run();
+            await bumpDataRevision(db);
             return jsonResponse({
               success: true,
-              message: includePinned ? '已清空所有历史信息与文件' : '已清空所有未置顶记录与文件',
+              message: includePinned ? '已清空所有历史信息与文件' : '已清空所有未置顶且未收藏的记录与文件',
             });
           } else {
             return jsonResponse({ success: false, error: '无效的时间范围参数' }, 400);
@@ -1954,7 +2326,7 @@ self.addEventListener('fetch', (e) => {
 
           if (hasBucket) {
             const { results } = await db.prepare(
-              'SELECT file_key FROM messages WHERE created_at >= ? AND COALESCE(pinned, 0) = 0 AND file_key IS NOT NULL'
+              'SELECT file_key FROM messages WHERE created_at >= ? AND COALESCE(pinned, 0) = 0 AND COALESCE(starred, 0) = 0 AND file_key IS NOT NULL'
             ).bind(cutoff).all();
             if (results && results.length > 0) {
               const keysToDelete = results.map((r) => r.file_key).filter(Boolean);
@@ -1963,16 +2335,17 @@ self.addEventListener('fetch', (e) => {
           }
 
           await db.prepare(
-            'DELETE FROM shares WHERE message_id IN (SELECT id FROM messages WHERE created_at >= ? AND COALESCE(pinned, 0) = 0)'
+            'DELETE FROM shares WHERE message_id IN (SELECT id FROM messages WHERE created_at >= ? AND COALESCE(pinned, 0) = 0 AND COALESCE(starred, 0) = 0)'
           ).bind(cutoff).run();
 
-          await db.prepare('DELETE FROM messages WHERE created_at >= ? AND COALESCE(pinned, 0) = 0')
+          await db.prepare('DELETE FROM messages WHERE created_at >= ? AND COALESCE(pinned, 0) = 0 AND COALESCE(starred, 0) = 0')
             .bind(cutoff)
             .run();
+          await bumpDataRevision(db);
 
           return jsonResponse({
             success: true,
-            message: `已清理 ${label} 的未置顶信息与文件`,
+            message: `已清理 ${label} 的未置顶且未收藏记录与文件`,
           });
         } catch (err) {
           return jsonResponse({ success: false, error: err.message }, 500);

@@ -1,0 +1,25 @@
+[Unit]
+Description=CF-TextRelay (Self-Hosted Clipboard & File Relay)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/opt/cf-textrelay
+EnvironmentFile=/opt/cf-textrelay/.env
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/node --no-warnings /opt/cf-textrelay/src/server.js
+Restart=always
+RestartSec=3
+MemoryMax=768M
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/cf-textrelay
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

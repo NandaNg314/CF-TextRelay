@@ -2,6 +2,7 @@
 export function renderHTML(options = {}) {
   const safeShareDomain = String(options.shareDomain || '').replace(/[^a-zA-Z0-9.-]/g, '');
   const shareDomainText = safeShareDomain || '独立访客分享域';
+  const maxUploadMb = Math.max(10, parseInt(options.maxUploadMb || '500', 10) || 500);
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -72,6 +73,8 @@ export function renderHTML(options = {}) {
 
       --pin-color: #FF9F0A;
       --pin-soft: rgba(255, 159, 10, 0.11);
+      --star-color: #F59E0B;
+      --star-soft: rgba(245, 158, 11, 0.12);
 
       --radius-xs: 6px;
       --radius-sm: 10px;
@@ -333,13 +336,24 @@ export function renderHTML(options = {}) {
       border-radius: 50%;
       background: var(--status-green);
       box-shadow: 0 0 0 3px rgba(48, 209, 88, 0.16);
-      animation: statusPulse 2.6s ease-in-out infinite;
       flex-shrink: 0;
+    }
+
+    /* 仅在短时主动同步中闪烁，静止就绪态零动画，杜绝 180Hz 屏幕下毛玻璃顶栏持续触发 GPU 合成 */
+    .status-dot.is-syncing {
+      animation: statusPulse 1.4s ease-in-out infinite;
     }
 
     @keyframes statusPulse {
       0%, 100% { opacity: 1; }
-      50% { opacity: 0.52; }
+      50% { opacity: 0.48; }
+    }
+
+    html.app-paused *,
+    html.app-paused *::before,
+    html.app-paused *::after {
+      animation: none !important;
+      transition: none !important;
     }
 
     .badge-capsule {
@@ -1011,6 +1025,8 @@ export function renderHTML(options = {}) {
       box-shadow: var(--card-inset), var(--card-shadow);
       transition: border-color 0.18s var(--ease-apple), box-shadow 0.18s var(--ease-apple), background-color 0.18s var(--ease-apple);
       position: relative;
+      content-visibility: auto;
+      contain-intrinsic-size: auto 220px;
     }
 
     .msg-card.card-enter {
@@ -1032,6 +1048,15 @@ export function renderHTML(options = {}) {
 
     .msg-card.is-pinned {
       border-color: rgba(255, 159, 10, 0.26);
+    }
+
+    .msg-card.is-starred:not(.is-pinned) {
+      border-color: rgba(245, 158, 11, 0.24);
+    }
+
+    .msg-card.dbl-copied {
+      border-color: rgba(48, 209, 88, 0.45);
+      box-shadow: 0 0 0 2px rgba(48, 209, 88, 0.18), var(--card-inset), var(--card-shadow);
     }
 
     .msg-card.selected {
@@ -1096,6 +1121,18 @@ export function renderHTML(options = {}) {
       border-radius: 9999px;
       background: var(--pin-soft);
       color: var(--pin-color);
+      flex-shrink: 0;
+    }
+
+    .star-badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 20px;
+      height: 20px;
+      border-radius: 9999px;
+      background: var(--star-soft);
+      color: var(--star-color);
       flex-shrink: 0;
     }
 
@@ -1214,6 +1251,10 @@ export function renderHTML(options = {}) {
 
     .btn-card-icon.pinned-active {
       color: var(--pin-color);
+    }
+
+    .btn-card-icon.starred-active {
+      color: var(--star-color);
     }
 
     .btn-card-icon.shared-active {
@@ -1482,6 +1523,259 @@ export function renderHTML(options = {}) {
     .btn-expand-text:hover {
       color: var(--text-main);
       background: var(--fill-hover);
+    }
+
+    .msg-body-actions {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: 6px;
+    }
+
+    .msg-body-actions .btn-expand-text {
+      margin-top: 0;
+    }
+
+    .btn-partial-copy {
+      padding: 3px 9px;
+      border-radius: 9999px;
+      border: 1px solid var(--accent-border, rgba(0, 113, 227, 0.22));
+      background: var(--accent-soft, rgba(0, 113, 227, 0.08));
+      color: var(--accent-hover);
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: all 0.15s var(--ease-apple);
+    }
+
+    .btn-partial-copy:hover {
+      filter: brightness(1.06);
+      transform: translateY(-0.5px);
+    }
+
+    .btn-partial-copy:active {
+      transform: scale(0.97);
+    }
+
+    /* Partial Copy Modal (Apple HIG Segmented Free-Select / Lines / Tokens) */
+    .pc-seg {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 3px;
+      padding: 3px;
+      border-radius: 12px;
+      background: var(--fill-subtle);
+      margin-bottom: 10px;
+    }
+
+    .pc-seg-btn {
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 7px 6px;
+      border-radius: 9px;
+      cursor: pointer;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-variant-numeric: tabular-nums;
+      transition: all 0.16s var(--ease-apple);
+    }
+
+    .pc-seg-btn.active {
+      background: var(--card-bg);
+      color: var(--text-main);
+      border-color: var(--card-border);
+      box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+      font-weight: 600;
+    }
+
+    .pc-hint {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-bottom: 10px;
+    }
+
+    .pc-body-box {
+      border-radius: 12px;
+      border: 1px solid var(--card-border);
+      background: var(--fill-subtle);
+      max-height: 320px;
+      min-height: 140px;
+      overflow-y: auto;
+      margin-bottom: 10px;
+      min-width: 0;
+    }
+
+    .pc-free-textarea {
+      width: 100%;
+      min-height: 200px;
+      max-height: 316px;
+      resize: vertical;
+      border: none;
+      outline: none;
+      background: transparent;
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 14.5px;
+      line-height: 1.7;
+      padding: 13px 14px;
+      display: block;
+      box-sizing: border-box;
+      user-select: text;
+    }
+
+    .pc-free-textarea.is-code {
+      font-family: var(--mono);
+      font-size: 13px;
+      line-height: 1.62;
+    }
+
+    .pc-lines-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 10px;
+    }
+
+    .pc-line-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      width: 100%;
+      text-align: left;
+      padding: 8px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--card-border);
+      background: var(--card-bg);
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.55;
+      cursor: pointer;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      transition: all 0.14s var(--ease-apple);
+    }
+
+    .pc-line-item.selected {
+      background: var(--accent-soft, rgba(0, 113, 227, 0.09));
+      border-color: var(--accent);
+    }
+
+    .pc-line-num {
+      flex-shrink: 0;
+      width: 20px;
+      height: 20px;
+      border-radius: 9999px;
+      background: var(--fill-subtle);
+      color: var(--text-muted);
+      font-size: 10.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-top: 1px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .pc-line-item.selected .pc-line-num {
+      background: var(--accent);
+      color: #FFFFFF;
+    }
+
+    .pc-tokens-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      padding: 12px;
+    }
+
+    .pc-token-chip {
+      border: 1px solid var(--card-border);
+      background: var(--card-bg);
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.35;
+      padding: 6px 10px;
+      border-radius: 9px;
+      cursor: pointer;
+      max-width: 100%;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      transition: all 0.14s var(--ease-apple);
+    }
+
+    .pc-token-chip.selected {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #FFFFFF;
+      font-weight: 500;
+    }
+
+    .pc-preview {
+      display: none;
+      padding: 8px 11px;
+      border-radius: 10px;
+      border: 1px solid var(--accent-border, rgba(0, 113, 227, 0.25));
+      background: var(--accent-soft, rgba(0, 113, 227, 0.08));
+      margin-bottom: 10px;
+      min-width: 0;
+    }
+
+    .pc-preview.visible {
+      display: block;
+    }
+
+    .pc-preview-label {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--accent-hover);
+      margin-bottom: 3px;
+    }
+
+    .pc-preview-text {
+      font-size: 12.5px;
+      line-height: 1.5;
+      color: var(--text-main);
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 58px;
+      overflow: hidden;
+    }
+
+    /* Pagination Load-More Footer Bar */
+    .load-more-bar {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin: 18px auto 10px;
+      padding: 12px 16px;
+      border-radius: var(--radius-lg);
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      box-shadow: var(--shadow-xs);
+    }
+
+    .load-more-bar.visible {
+      display: flex;
+    }
+
+    .load-more-info {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
     }
 
     /* File Card Body (Finder / iCloud Attachment Tile) */
@@ -2278,10 +2572,11 @@ export function renderHTML(options = {}) {
 
       .seg-btn {
         flex: 1;
+        min-width: 0;
         justify-content: center;
-        padding: 0 8px;
+        padding: 0 6px;
         height: 32px;
-        font-size: 12.5px;
+        font-size: 12px;
       }
 
       .btn-select-mode {
@@ -2387,11 +2682,300 @@ export function renderHTML(options = {}) {
     }
 
     @media (prefers-reduced-transparency: reduce) {
-      header.top-bar, .selection-bar, .toast, .ptr-indicator {
+      header.top-bar, .selection-bar, .toast, .ptr-indicator, .download-dock, .global-drop-overlay {
         background: var(--card-bg) !important;
         backdrop-filter: none !important;
         -webkit-backdrop-filter: none !important;
       }
+    }
+
+    /* ========= v5.0: Resumable Upload Controls, Download Dock & Global Drop ========= */
+    .dock-text-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 500;
+      padding: 3px 7px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      transition: all 0.15s var(--ease-apple);
+      white-space: nowrap;
+    }
+    .dock-text-btn:hover {
+      color: var(--text-main);
+      background: var(--fill-subtle);
+    }
+
+    /* Resumable Upload Controls inside Pending Queue */
+    .pending-resume-tag {
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent-hover);
+      font-size: 10.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      margin-left: 4px;
+      vertical-align: middle;
+    }
+    .pending-row-controls {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .pending-ctrl-btn {
+      height: 24px;
+      padding: 0 8px;
+      border-radius: 7px;
+      border: 1px solid var(--btn-border);
+      background: var(--btn-bg);
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background-color 0.14s var(--ease-apple), transform 0.1s var(--ease-apple);
+    }
+    .pending-ctrl-btn:hover { background: var(--btn-bg-hover); }
+    .pending-ctrl-btn:active { transform: scale(0.97); }
+    .pending-ctrl-btn.danger { color: var(--danger); }
+    .upload-progress-fill.is-paused,
+    .pending-tile-bar-fill.is-paused { background: var(--status-orange); }
+
+    /* Progressive Batch Render Bar */
+    .render-batch-bar {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 10px 14px;
+      margin-top: 8px;
+      font-size: 12px;
+      color: var(--text-subtle);
+      font-variant-numeric: tabular-nums;
+    }
+    .render-batch-bar.visible { display: flex; }
+
+    /* Global Full-Window Drag & Drop Overlay */
+    .global-drop-overlay {
+      position: fixed;
+      inset: 0;
+      z-index: 220;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: rgba(9, 9, 11, 0.34);
+      backdrop-filter: blur(12px) saturate(160%);
+      -webkit-backdrop-filter: blur(12px) saturate(160%);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.18s var(--ease-apple);
+    }
+    .global-drop-overlay.active {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .global-drop-card {
+      width: 100%;
+      max-width: 440px;
+      padding: 34px 24px;
+      border-radius: 22px;
+      background: var(--card-bg);
+      border: 2px dashed var(--accent);
+      box-shadow: var(--card-inset), 0 20px 56px rgba(0, 0, 0, 0.24);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .global-drop-icon {
+      width: 52px;
+      height: 52px;
+      border-radius: 14px;
+      background: var(--accent-soft);
+      color: var(--accent-hover);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .global-drop-title {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-main);
+    }
+    .global-drop-sub {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      line-height: 1.5;
+    }
+
+    /* Floating Resumable Download Dock */
+    .download-dock {
+      position: fixed;
+      right: 18px;
+      bottom: calc(18px + var(--safe-bottom));
+      width: 344px;
+      max-width: calc(100vw - 24px);
+      z-index: 165;
+      display: none;
+      flex-direction: column;
+      gap: 8px;
+      padding: 12px;
+      border-radius: 16px;
+      background: var(--chrome-bg);
+      backdrop-filter: blur(22px) saturate(180%);
+      -webkit-backdrop-filter: blur(22px) saturate(180%);
+      border: 1px solid var(--chrome-border);
+      box-shadow: var(--card-inset), 0 12px 32px rgba(0, 0, 0, 0.16);
+      min-width: 0;
+    }
+    .download-dock.visible { display: flex; }
+    body.select-bar-open .download-dock { bottom: calc(74px + var(--safe-bottom)); }
+    .download-dock.collapsed .dl-dock-list { display: none; }
+    .dl-dock-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .dl-dock-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-main);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .dl-dock-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .dl-dock-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      max-height: 290px;
+      overflow-y: auto;
+      min-width: 0;
+    }
+    .dl-task {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding: 9px 10px;
+      border-radius: 11px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      min-width: 0;
+    }
+    .dl-task-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      min-width: 0;
+    }
+    .dl-task-name {
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-main);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+      flex: 1;
+    }
+    .dl-task-pct {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-main);
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .dl-task-bar {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--separator);
+      overflow: hidden;
+    }
+    .dl-task-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 0.14s var(--ease-apple), background-color 0.2s var(--ease-apple);
+    }
+    .dl-task-fill.is-paused { background: var(--status-orange); }
+    .dl-task-fill.is-done { background: var(--status-green); }
+    .dl-task-fill.is-error { background: var(--status-red); }
+    .dl-task-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 11px;
+      color: var(--text-muted);
+      font-variant-numeric: tabular-nums;
+      min-width: 0;
+    }
+    .dl-task-stats {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      min-width: 0;
+      flex: 1;
+    }
+    .dl-task-btns {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+    }
+    .dl-mini-btn {
+      height: 22px;
+      padding: 0 7px;
+      border-radius: 6px;
+      border: 1px solid var(--btn-border);
+      background: var(--btn-bg);
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 11px;
+      font-weight: 500;
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .dl-mini-btn:hover { background: var(--btn-bg-hover); }
+
+    @media (max-width: 767px) {
+      .download-dock {
+        left: 12px;
+        right: 12px;
+        width: auto;
+        max-width: none;
+        bottom: calc(12px + var(--safe-bottom));
+      }
+      .shortcut-extra { display: none; }
     }
   </style>
   <script>
@@ -2570,7 +3154,7 @@ export function renderHTML(options = {}) {
           <div class="composer-meta-row">
             <span id="charCount" class="tabular">0 字符</span>
             <span class="shortcut-hint">
-              <span class="kbd">Ctrl</span> + <span class="kbd">Enter</span> 发送
+              <span class="kbd">Ctrl</span>+<span class="kbd">Enter</span> 发送<span class="shortcut-extra"> · <span class="kbd">Ctrl</span>+<span class="kbd">Shift</span>+<span class="kbd">V</span> 速发</span>
             </span>
           </div>
 
@@ -2588,7 +3172,7 @@ export function renderHTML(options = {}) {
                 图片
               </button>
 
-              <button class="btn" id="btnUploadTxt" title="多选任意文件 (图片与文档自动识别分开，单文件 ≤ 90MB)">
+              <button class="btn" id="btnUploadTxt" title="多选任意文件 (图片与文档自动识别分开，单文件 ≤ ${maxUploadMb}MB)">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                   <polyline points="14 2 14 8 20 8"/>
@@ -2623,6 +3207,10 @@ export function renderHTML(options = {}) {
         <button class="seg-btn active" data-filter="all" role="tab" aria-selected="true">
           <span>全部</span>
           <span class="seg-count" id="countAll">0</span>
+        </button>
+        <button class="seg-btn" data-filter="starred" role="tab" aria-selected="false">
+          <span>收藏</span>
+          <span class="seg-count" id="countStarred">0</span>
         </button>
         <button class="seg-btn" data-filter="text" role="tab" aria-selected="false">
           <span>文本</span>
@@ -2674,6 +3262,17 @@ export function renderHTML(options = {}) {
         <div class="col-cards"></div>
       </div>
     </div>
+
+    <div class="render-batch-bar" id="renderBatchSentinel">
+      <span id="renderBatchInfo"></span>
+      <button type="button" class="btn" id="btnRenderNextBatch" style="height: 30px; padding: 0 11px; font-size: 12px;">显示更多</button>
+    </div>
+
+    <div class="load-more-bar" id="loadMoreBar">
+      <span class="load-more-info" id="loadMoreInfo">已加载 0 / 0 条</span>
+      <button type="button" class="btn" id="btnLoadMore">加载更多 (+500)</button>
+      <button type="button" class="btn" id="btnLoadAll">加载全部</button>
+    </div>
   </div>
 
   <!-- Floating Batch Selection Bar -->
@@ -2714,7 +3313,7 @@ export function renderHTML(options = {}) {
         按时段批量清理
       </div>
       <p class="modal-desc">
-        清理指定时段内的未置顶记录及关联 R2 图片/文件（已置顶的常用记录将自动保留）。
+        清理指定时段内的未置顶且未收藏记录及关联 R2 图片/文件（已置顶和已收藏的常用记录将自动保留）。
       </p>
 
       <div class="modal-options-list">
@@ -2735,7 +3334,7 @@ export function renderHTML(options = {}) {
           <span class="badge-danger">1 年</span>
         </button>
         <button class="time-option-btn" data-range="all" style="border-color: var(--danger-border); background: var(--danger-soft);">
-          <span style="color: var(--danger); font-weight: 600;">清空全部未置顶记录与文件</span>
+          <span style="color: var(--danger); font-weight: 600;">清空全部未置顶且未收藏记录</span>
           <span class="badge-danger">清空</span>
         </button>
       </div>
@@ -2939,6 +3538,92 @@ export function renderHTML(options = {}) {
     </div>
   </div>
 
+  <!-- Partial / Selective Copy Modal -->
+  <div class="modal-overlay" id="partialCopyModal" role="dialog" aria-modal="true" aria-labelledby="partialCopyTitle">
+    <div class="modal-card" style="max-width: 540px;">
+      <div class="sheet-grabber" aria-hidden="true"></div>
+      <div class="modal-title" id="partialCopyTitle" style="justify-content: space-between;">
+        <span style="display: inline-flex; align-items: center; gap: 8px;">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent-hover)" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 3a2 2 0 0 0-2 2"/><path d="M19 3a2 2 0 0 1 2 2"/>
+            <path d="M21 19a2 2 0 0 1-2 2"/><path d="M5 21a2 2 0 0 1-2-2"/>
+            <path d="M9 3h1"/><path d="M9 21h1"/><path d="M14 3h1"/><path d="M14 21h1"/>
+            <path d="M3 9v1"/><path d="M21 9v1"/><path d="M3 14v1"/><path d="M21 14v1"/>
+            <rect x="7" y="7" width="10" height="10" rx="1"/>
+          </svg>
+          <span>部分复制</span>
+          <span id="pcTotalChars" style="font-size: 12px; font-weight: 500; color: var(--text-muted); font-variant-numeric: tabular-nums;"></span>
+        </span>
+        <button type="button" class="btn-card-icon" id="btnClosePartialCopy" title="关闭" aria-label="关闭">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+
+      <div class="pc-seg" id="pcSegBar">
+        <button type="button" class="pc-seg-btn active" data-mode="free">自由划选</button>
+        <button type="button" class="pc-seg-btn" data-mode="lines" id="pcTabLines">按行</button>
+        <button type="button" class="pc-seg-btn" data-mode="tokens" id="pcTabTokens">分词</button>
+      </div>
+
+      <p class="pc-hint" id="pcHintText">用鼠标或手指划选所需片段，然后点下方按钮一键复制。</p>
+
+      <div class="pc-body-box" id="pcFreeWrap">
+        <textarea id="pcFreeTextarea" class="pc-free-textarea" readonly spellcheck="false"></textarea>
+      </div>
+      <div class="pc-body-box" id="pcLinesWrap" style="display: none;">
+        <div class="pc-lines-list" id="pcLinesList"></div>
+      </div>
+      <div class="pc-body-box" id="pcTokensWrap" style="display: none;">
+        <div class="pc-tokens-wrap" id="pcTokensList"></div>
+      </div>
+
+      <div class="pc-preview" id="pcPreviewBox">
+        <div class="pc-preview-label">将复制内容预览</div>
+        <div class="pc-preview-text" id="pcPreviewText"></div>
+      </div>
+
+      <div class="modal-footer-btns" style="gap: 8px;">
+        <button type="button" class="btn" id="btnPcClear" disabled>清空</button>
+        <button type="button" class="btn" id="btnPcCopyAll">全文</button>
+        <button type="button" class="btn btn-primary" id="btnPcCopySelected" style="flex: 1;" disabled>请划选所需文字</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Floating Resumable Download Dock -->
+  <aside class="download-dock" id="downloadDock" aria-label="下载任务管理器">
+    <div class="dl-dock-head">
+      <div class="dl-dock-title">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent-hover)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="7 10 12 15 17 10"/>
+          <line x1="12" y1="15" x2="12" y2="3"/>
+        </svg>
+        <span id="dlDockSummary">下载任务</span>
+      </div>
+      <div class="dl-dock-actions">
+        <button type="button" class="dock-text-btn" id="btnDlClearDone">清已完成</button>
+        <button type="button" class="dock-text-btn" id="btnDlDockCollapse">收起</button>
+      </div>
+    </div>
+    <div class="dl-dock-list" id="downloadDockList"></div>
+  </aside>
+
+  <!-- Global Full-Window Drag & Drop Overlay -->
+  <div class="global-drop-overlay" id="globalDropOverlay" aria-hidden="true">
+    <div class="global-drop-card">
+      <div class="global-drop-icon">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+          <polyline points="17 8 12 3 7 8"/>
+          <line x1="12" y1="3" x2="12" y2="15"/>
+        </svg>
+      </div>
+      <div class="global-drop-title">松开即可加入上传队列</div>
+      <div class="global-drop-sub">支持多图/多文件自动分类 · 超过 8 MB 自动分片并支持断点续传（单文件 ≤ ${maxUploadMb} MB）</div>
+    </div>
+  </div>
+
   <script>
     const SNAPSHOT_KEY = 'sg_messages_cache_v3';
     const THEME_KEY = 'sg_theme';
@@ -2951,6 +3636,14 @@ export function renderHTML(options = {}) {
       passwordHashed: false,
       lastEtag: '',
       messages: [],
+      loadedLimit: 1000,
+      totalCount: 0,
+      typeCounts: null,
+      hasMore: false,
+      loadingMore: false,
+      lastActivityAt: Date.now(),
+      lastSilentSyncAt: 0,
+      trayHidden: false,
       shareDomain: ${JSON.stringify(safeShareDomain)},
       activeSharesTotal: 0,
       currentShareMessageId: null,
@@ -2963,6 +3656,10 @@ export function renderHTML(options = {}) {
       selectMode: false,
       filterType: 'all',
       searchQuery: '',
+      renderedBatchLimit: 48,
+      searchDebounceTimer: null,
+      downloadTasks: [],
+      dlDockCollapsed: false,
       pollingInterval: null,
       isSubmitting: false,
       pendingQueue: [],
@@ -2970,6 +3667,13 @@ export function renderHTML(options = {}) {
       armedDeleteId: null,
       armedDeleteTimer: null,
     };
+
+    const RENDER_BATCH_STEP = 48;
+    const MULTIPART_CHUNK_SIZE = 8 * 1024 * 1024;
+    const MULTIPART_THRESHOLD = 8 * 1024 * 1024;
+    const UPLOAD_CKPT_PREFIX = 'tr_mpu_v1:';
+    const UPLOAD_PAUSED_ERR = '__UPLOAD_PAUSED__';
+    const UPLOAD_ABORTED_ERR = '__UPLOAD_ABORTED__';
 
     // DOM References
     const authScreen = document.getElementById('authScreen');
@@ -3038,6 +3742,15 @@ export function renderHTML(options = {}) {
     const btnCloseSharesManager = document.getElementById('btnCloseSharesManager');
     const statusDot = document.getElementById('statusDot');
     const statusText = document.getElementById('statusText');
+    const renderBatchSentinel = document.getElementById('renderBatchSentinel');
+    const renderBatchInfo = document.getElementById('renderBatchInfo');
+    const btnRenderNextBatch = document.getElementById('btnRenderNextBatch');
+    const downloadDock = document.getElementById('downloadDock');
+    const dlDockSummary = document.getElementById('dlDockSummary');
+    const downloadDockList = document.getElementById('downloadDockList');
+    const btnDlClearDone = document.getElementById('btnDlClearDone');
+    const btnDlDockCollapse = document.getElementById('btnDlDockCollapse');
+    const globalDropOverlay = document.getElementById('globalDropOverlay');
     const btnTheme = document.getElementById('btnTheme');
     const themeIcon = document.getElementById('themeIcon');
 
@@ -3198,6 +3911,7 @@ export function renderHTML(options = {}) {
 
     // ===== Status Indicator Helper =====
     function setSyncStatus(mode, label) {
+      statusDot.classList.toggle('is-syncing', mode === 'syncing');
       if (mode === 'ready') {
         statusDot.style.background = 'var(--status-green)';
         statusDot.style.boxShadow = '0 0 0 3px rgba(48, 209, 88, 0.16)';
@@ -3257,8 +3971,63 @@ export function renderHTML(options = {}) {
       if (!bytes || bytes <= 0) return '0 B';
       const k = 1024;
       const sizes = ['B', 'KB', 'MB', 'GB'];
-      const i = Math.floor(Math.log(bytes) / Math.log(k));
-      return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + ' ' + sizes[i];
+      const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
+      return parseFloat((bytes / Math.pow(k, i)).toFixed(i >= 2 ? 2 : 1)) + ' ' + sizes[i];
+    }
+
+    function formatSpeed(bps) {
+      if (!bps || bps <= 0) return '';
+      return formatBytes(bps) + '/s';
+    }
+
+    function formatEta(seconds) {
+      if (!isFinite(seconds) || seconds <= 0 || seconds > 86400) return '';
+      const s = Math.ceil(seconds);
+      if (s < 60) return \`剩 \${s} 秒\`;
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return \`剩 \${m} 分 \${r} 秒\`;
+    }
+
+    function getUploadCheckpointKey(file) {
+      return UPLOAD_CKPT_PREFIX + [file.name || 'file', file.size || 0, file.lastModified || 0].join('|');
+    }
+
+    function readUploadCheckpoint(file) {
+      if (!file || file.size <= MULTIPART_THRESHOLD) return null;
+      try {
+        const raw = localStorage.getItem(getUploadCheckpointKey(file));
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || !parsed.uploadId || !parsed.fileKey || !parsed.totalParts) return null;
+        // 断点超过 24 小时视为失效，避免 R2 过期后报无效
+        if (Date.now() - (parsed.updatedAt || 0) > 24 * 60 * 60 * 1000) {
+          localStorage.removeItem(getUploadCheckpointKey(file));
+          return null;
+        }
+        return parsed;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    function writeUploadCheckpoint(file, data) {
+      try {
+        localStorage.setItem(getUploadCheckpointKey(file), JSON.stringify({ ...data, updatedAt: Date.now() }));
+      } catch (_) {}
+    }
+
+    function clearUploadCheckpoint(file) {
+      if (!file) return;
+      try { localStorage.removeItem(getUploadCheckpointKey(file)); } catch (_) {}
+    }
+
+    function getUploadCheckpointPct(file) {
+      const ck = readUploadCheckpoint(file);
+      if (!ck || !ck.uploadedParts || !ck.totalParts) return 0;
+      const doneCount = Object.keys(ck.uploadedParts).length;
+      if (doneCount <= 0) return 0;
+      return Math.min(99, Math.round((doneCount / ck.totalParts) * 100));
     }
 
     const IMAGE_EXT_RE = /\\.(png|jpe?g|webp|gif|bmp|avif|svg|heic|heif)$/i;
@@ -3273,7 +4042,29 @@ export function renderHTML(options = {}) {
     function updateSendButtonIdleLabel() {
       if (STATE.isSubmitting) return;
       const count = STATE.pendingQueue.length;
-      btnSendLabel.textContent = count > 1 ? \`发送 (\${count})\` : '发送';
+      const hasPaused = STATE.pendingQueue.some(it => it.status === 'paused' || getUploadCheckpointPct(it.file) > 0);
+      if (count > 1) btnSendLabel.textContent = hasPaused ? \`续传 (\${count})\` : \`发送 (\${count})\`;
+      else btnSendLabel.textContent = hasPaused ? '继续上传' : '发送';
+    }
+
+    function formatPendingSubText(item) {
+      const sizeStr = formatBytes(item.file.size);
+      if (item.status === 'uploading') {
+        const parts = [\`上传中 \${item.progress}%\`];
+        if (item.speedBps > 0) parts.push(formatSpeed(item.speedBps));
+        if (item.etaSec > 0) parts.push(formatEta(item.etaSec));
+        parts.push(sizeStr);
+        return parts.join(' · ');
+      }
+      if (item.status === 'paused') {
+        const pct = item.progress || getUploadCheckpointPct(item.file);
+        return \`已暂停 \${pct}% · 已保存断点，可随时续传 · \${sizeStr}\`;
+      }
+      if (item.status === 'error') {
+        return item.errorMsg || '上传失败，可点发送重试';
+      }
+      const isMp = item.file.size > MULTIPART_THRESHOLD;
+      return isMp ? \`\${sizeStr} · 自动 8MB 分片续传\` : sizeStr;
     }
 
     function renderPendingQueue() {
@@ -3310,9 +4101,9 @@ export function renderHTML(options = {}) {
                   <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
                 </svg>
               </button>\` : ''}
-            \${item.status === 'uploading' ? \`
-              <div class="pending-tile-overlay">\${item.progress}%</div>
-              <div class="pending-tile-bar"><div class="pending-tile-bar-fill" style="width:\${item.progress}%;"></div></div>
+            \${item.status === 'uploading' || item.status === 'paused' ? \`
+              <div class="pending-tile-overlay">\${item.status === 'paused' ? '暂停 ' : ''}\${item.progress}%</div>
+              <div class="pending-tile-bar"><div class="pending-tile-bar-fill\${item.status === 'paused' ? ' is-paused' : ''}" style="width:\${item.progress}%;"></div></div>
             \` : (item.status === 'error' ? \`<div class="pending-tile-overlay" style="background:rgba(255,59,48,0.72);">失败</div>\` : '')}
           </div>
         \`).join('');
@@ -3327,28 +4118,47 @@ export function renderHTML(options = {}) {
         pendingFilesList.innerHTML = files.map(item => {
           const extM = (item.file.name || '').match(/\\.([a-zA-Z0-9]{1,6})$/);
           const extTxt = escapeHtml((extM ? extM[1] : 'FILE').slice(0, 5).toUpperCase());
-          const subText = item.status === 'uploading'
-            ? \`上传中 \${item.progress}% · \${formatBytes(item.file.size)}\`
-            : (item.status === 'error' ? (item.errorMsg || '上传失败，可点发送重试') : formatBytes(item.file.size));
+          const resumePct = item.status === 'ready' ? getUploadCheckpointPct(item.file) : 0;
+          const subText = formatPendingSubText(item);
+          const isMp = item.file.size > MULTIPART_THRESHOLD;
+          let ctrlHtml = '';
+          if (item.status === 'uploading') {
+            ctrlHtml = \`
+              <div class="pending-row-controls">
+                \${isMp ? \`<button type="button" class="pending-ctrl-btn" data-pause-qid="\${item.id}">暂停</button>\` : ''}
+                <button type="button" class="pending-ctrl-btn danger" data-abort-qid="\${item.id}">取消</button>
+              </div>
+            \`;
+          } else if (item.status === 'paused') {
+            ctrlHtml = \`
+              <div class="pending-row-controls">
+                <button type="button" class="pending-ctrl-btn" data-resume-qid="\${item.id}">继续</button>
+                <button type="button" class="pending-ctrl-btn danger" data-abort-qid="\${item.id}">取消</button>
+              </div>
+            \`;
+          } else if (!STATE.isSubmitting) {
+            ctrlHtml = \`
+              <button type="button" class="btn-card-icon" data-remove-qid="\${item.id}" title="移除文件" aria-label="移除文件">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+                  <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                </svg>
+              </button>
+            \`;
+          }
           return \`
             <div class="pending-file-row\${item.status === 'error' ? ' is-error' : ''}" data-qid="\${item.id}">
               <div class="pending-row-top">
                 <div class="pending-image-info">
                   <div class="pending-file-ext">\${extTxt}</div>
                   <div class="pending-image-meta">
-                    <span class="pending-image-name" title="\${escapeHtml(item.file.name)}">\${escapeHtml(item.file.name)}</span>
+                    <span class="pending-image-name" title="\${escapeHtml(item.file.name)}">\${escapeHtml(item.file.name)}\${resumePct > 0 ? \`<span class="pending-resume-tag">可续传 \${resumePct}%</span>\` : ''}</span>
                     <span class="pending-image-size\${item.status === 'error' ? ' is-error' : ''}">\${escapeHtml(subText)}</span>
                   </div>
                 </div>
-                \${!STATE.isSubmitting ? \`
-                  <button type="button" class="btn-card-icon" data-remove-qid="\${item.id}" title="移除文件" aria-label="移除文件">
-                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
-                      <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-                    </svg>
-                  </button>\` : ''}
+                \${ctrlHtml}
               </div>
-              \${item.status === 'uploading' ? \`
-                <div class="upload-progress-track"><div class="upload-progress-fill" style="width:\${item.progress}%;"></div></div>
+              \${item.status === 'uploading' || item.status === 'paused' ? \`
+                <div class="upload-progress-track"><div class="upload-progress-fill\${item.status === 'paused' ? ' is-paused' : ''}" style="width:\${item.progress}%;"></div></div>
               \` : ''}
             </div>
           \`;
@@ -3358,16 +4168,62 @@ export function renderHTML(options = {}) {
         pendingFilesList.innerHTML = '';
       }
 
-      pendingQueueWrap.querySelectorAll('[data-remove-qid]').forEach(btn => {
-        btn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          removePendingItem(btn.getAttribute('data-remove-qid'));
-        });
-      });
-
       pendingQueueWrap.style.display = 'flex';
       updateSendButtonIdleLabel();
     }
+
+    // 单点事件委托处理上传队列所有按钮（移除 / 暂停 / 继续 / 取消）
+    pendingQueueWrap.addEventListener('click', async (e) => {
+      const remBtn = e.target.closest('[data-remove-qid]');
+      if (remBtn) {
+        e.stopPropagation();
+        removePendingItem(remBtn.getAttribute('data-remove-qid'));
+        return;
+      }
+      const pauseBtn = e.target.closest('[data-pause-qid]');
+      if (pauseBtn) {
+        e.stopPropagation();
+        const item = STATE.pendingQueue.find(it => it.id === pauseBtn.getAttribute('data-pause-qid'));
+        if (item && item.status === 'uploading') {
+          item.paused = true;
+          (item.activeXhrs || []).forEach(x => { try { x.abort(); } catch (_) {} });
+          item.activeXhrs = [];
+          item.status = 'paused';
+          renderPendingQueue();
+          showToast('已暂停上传，断点进度已保留', 'info');
+        }
+        return;
+      }
+      const resumeBtn = e.target.closest('[data-resume-qid]');
+      if (resumeBtn) {
+        e.stopPropagation();
+        if (!STATE.isSubmitting) sendMessage();
+        return;
+      }
+      const abortBtn = e.target.closest('[data-abort-qid]');
+      if (abortBtn) {
+        e.stopPropagation();
+        const qid = abortBtn.getAttribute('data-abort-qid');
+        const idx = STATE.pendingQueue.findIndex(it => it.id === qid);
+        if (idx === -1) return;
+        const item = STATE.pendingQueue[idx];
+        item.aborted = true;
+        item.paused = false;
+        (item.activeXhrs || []).forEach(x => { try { x.abort(); } catch (_) {} });
+        item.activeXhrs = [];
+        const ck = readUploadCheckpoint(item.file);
+        if (ck && ck.uploadId && ck.fileKey) {
+          apiRequest('/api/uploads/abort', 'POST', { upload_id: ck.uploadId, file_key: ck.fileKey }).catch(() => {});
+        }
+        clearUploadCheckpoint(item.file);
+        if (!STATE.isSubmitting) {
+          const [removed] = STATE.pendingQueue.splice(idx, 1);
+          if (removed && removed.previewUrl) URL.revokeObjectURL(removed.previewUrl);
+          renderPendingQueue();
+        }
+        showToast('已取消上传并清理临时分片', 'info');
+      }
+    });
 
     function removePendingItem(qid) {
       if (STATE.isSubmitting) return;
@@ -3395,9 +4251,11 @@ export function renderHTML(options = {}) {
       let addedImg = 0;
       let addedFile = 0;
       let skippedBig = 0;
+      let resumeDetected = 0;
 
+      const MAX_UPLOAD_MB = ${maxUploadMb};
       for (const file of files) {
-        if (file.size > 90 * 1024 * 1024) {
+        if (file.size > MAX_UPLOAD_MB * 1024 * 1024) {
           skippedBig++;
           continue;
         }
@@ -3407,13 +4265,20 @@ export function renderHTML(options = {}) {
         if (dup) continue;
 
         const isImg = isUploadImageFile(file);
+        const ckPct = getUploadCheckpointPct(file);
+        if (ckPct > 0) resumeDetected++;
         const item = {
           id: 'q-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7),
           file,
           kind: isImg ? 'image' : 'file',
           previewUrl: isImg ? URL.createObjectURL(file) : '',
           status: 'ready',
-          progress: 0,
+          progress: ckPct,
+          speedBps: 0,
+          etaSec: 0,
+          paused: false,
+          aborted: false,
+          activeXhrs: [],
           errorMsg: '',
         };
         STATE.pendingQueue.push(item);
@@ -3422,7 +4287,7 @@ export function renderHTML(options = {}) {
       }
 
       if (skippedBig > 0) {
-        showToast(\`有 \${skippedBig} 个文件超过 90MB 上限已跳过\`, 'error');
+        showToast(\`有 \${skippedBig} 个文件超过 \${MAX_UPLOAD_MB}MB 上限已跳过\`, 'error');
       }
 
       // Single text-like file: preserve convenient inline text preview into empty composer
@@ -3448,7 +4313,8 @@ export function renderHTML(options = {}) {
         const segs = [];
         if (addedImg > 0) segs.push(\`\${addedImg} 张图片\`);
         if (addedFile > 0) segs.push(\`\${addedFile} 个文件\`);
-        showToast(\`已加入 \${segs.join('、')}，发送时将自动分开流转\`, 'info');
+        const extra = resumeDetected > 0 ? '（检测到未完成断点，点击发送将自动续传）' : '，按 Ctrl+Enter 或点发送即可同步';
+        showToast(\`已加入 \${segs.join('、')}\${extra}\`, 'info');
       }
     }
 
@@ -3517,9 +4383,10 @@ export function renderHTML(options = {}) {
 
     btnPasteClipboard.addEventListener('click', triggerPasteFromClipboard);
 
-    // Global Paste Interceptor for Instant Screenshot Upload
+    // Global Paste Interceptor: Files/Images anywhere + Smart Plain Text Capture
     window.addEventListener('paste', (e) => {
       if (!STATE.authenticated) return;
+      if (document.querySelector('.modal-overlay.active')) return;
       const items = e.clipboardData && e.clipboardData.items;
       if (!items) return;
 
@@ -3533,31 +4400,119 @@ export function renderHTML(options = {}) {
       if (pastedFiles.length > 0) {
         e.preventDefault();
         addPendingFiles(pastedFiles, true);
-        showToast(\`已捕获 \${pastedFiles.length} 个剪贴板附件，点击发送同步\`, 'success');
+        showToast(\`已捕获 \${pastedFiles.length} 个剪贴板附件，按 Ctrl+Enter 立即发送\`, 'success');
+        return;
+      }
+
+      // 页面空白处按 Ctrl+V：直接承接纯文本到输入框并聚焦，免去先点输入框的麻烦
+      const ae = document.activeElement;
+      const isEditing = ae && (['INPUT', 'TEXTAREA'].includes(ae.tagName) || ae.isContentEditable);
+      if (!isEditing) {
+        const text = e.clipboardData.getData('text/plain');
+        if (text && text.trim()) {
+          e.preventDefault();
+          composerInput.value = (composerInput.value ? composerInput.value + '\\n' : '') + text;
+          composerInput.dispatchEvent(new Event('input'));
+          composerInput.focus();
+          composerInput.setSelectionRange(composerInput.value.length, composerInput.value.length);
+          haptic(6);
+          showToast('已承接剪贴板文本，按 Ctrl+Enter 发送', 'info');
+        }
       }
     });
 
-    // Drag & Drop
-    if (composerCard) {
-      ['dragenter', 'dragover'].forEach(ev => {
-        composerCard.addEventListener(ev, (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          composerCard.classList.add('dragover');
-        });
+    // One-Key Clipboard Quick Send (Ctrl+Shift+V / Cmd+Shift+V)
+    async function quickSendFromClipboard() {
+      if (!STATE.authenticated || STATE.isSubmitting) return;
+      if (document.querySelector('.modal-overlay.active')) return;
+      try {
+        if (!navigator.clipboard) {
+          showToast('当前环境不支持直接读取剪贴板', 'info');
+          return;
+        }
+        if (navigator.clipboard.read) {
+          try {
+            const items = await navigator.clipboard.read();
+            for (const item of items) {
+              const imgType = item.types.find(t => t.startsWith('image/'));
+              if (imgType) {
+                const blob = await item.getType(imgType);
+                const file = new File([blob], \`clipboard-\${Date.now()}.png\`, { type: imgType });
+                addPendingFiles([file], true);
+                await sendMessage();
+                return;
+              }
+            }
+          } catch (_) {}
+        }
+        if (navigator.clipboard.readText) {
+          const text = (await navigator.clipboard.readText() || '').trim();
+          if (!text) {
+            showToast('剪贴板为空', 'info');
+            return;
+          }
+          STATE.isSubmitting = true;
+          btnSend.disabled = true;
+          btnSendLabel.textContent = '速发中';
+          try {
+            await apiRequest('/api/messages', 'POST', { content: text });
+            haptic(10);
+            await fetchMessages(true);
+            showToast(\`已一键速发剪贴板文本 (\${text.length} 字)\`, 'success');
+          } finally {
+            STATE.isSubmitting = false;
+            btnSend.disabled = false;
+            updateSendButtonIdleLabel();
+          }
+        }
+      } catch (err) {
+        showToast('一键速发失败: ' + (err.message || '请允许剪贴板读取权限'), 'error');
+      }
+    }
+
+    // Global Full-Window Drag & Drop Overlay + Composer Card Drop
+    (function initGlobalDragDrop() {
+      let dragDepth = 0;
+      const hasFiles = (e) => {
+        const dt = e.dataTransfer;
+        return dt && dt.types && Array.from(dt.types).includes('Files');
+      };
+      const showOverlay = () => {
+        if (globalDropOverlay) globalDropOverlay.classList.add('active');
+        if (composerCard) composerCard.classList.add('dragover');
+      };
+      const hideOverlay = () => {
+        dragDepth = 0;
+        if (globalDropOverlay) globalDropOverlay.classList.remove('active');
+        if (composerCard) composerCard.classList.remove('dragover');
+      };
+
+      window.addEventListener('dragenter', (e) => {
+        if (!STATE.authenticated || !hasFiles(e)) return;
+        e.preventDefault();
+        dragDepth++;
+        showOverlay();
       });
-      ['dragleave', 'drop'].forEach(ev => {
-        composerCard.addEventListener(ev, (e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          composerCard.classList.remove('dragover');
-        });
+      window.addEventListener('dragover', (e) => {
+        if (!STATE.authenticated || !hasFiles(e)) return;
+        e.preventDefault();
+        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
       });
-      composerCard.addEventListener('drop', (e) => {
+      window.addEventListener('dragleave', (e) => {
+        if (!STATE.authenticated) return;
+        if (dragDepth > 0) dragDepth--;
+        if (dragDepth === 0) hideOverlay();
+      });
+      window.addEventListener('drop', (e) => {
+        if (!STATE.authenticated) return;
+        if (!hasFiles(e)) { hideOverlay(); return; }
+        e.preventDefault();
         const files = e.dataTransfer && e.dataTransfer.files;
+        hideOverlay();
         if (files && files.length > 0) addPendingFiles(files);
       });
-    }
+      window.addEventListener('blur', hideOverlay);
+    })();
 
     // ===== Download & System Clipboard Image Copy =====
     function buildSmartTxtFilename(text, timestamp) {
@@ -3593,26 +4548,304 @@ export function renderHTML(options = {}) {
       showToast('已下载 ' + filename, 'success');
     }
 
-    async function downloadImageFile(imageUrl, filename) {
-      try {
-        const res = await fetch(imageUrl);
-        const blob = await res.blob();
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = filename || \`image-\${Date.now()}.png\`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(url);
-        showToast('已保存 ' + (filename || '原图'), 'success');
-      } catch (_) {
-        const a = document.createElement('a');
-        a.href = imageUrl;
-        a.download = filename || 'image.png';
-        a.target = '_blank';
-        a.click();
+    // ===== Resumable Streaming Download Manager (Speed / Progress / Range Resume) =====
+    const MAX_STREAM_DL_BYTES = 520 * 1024 * 1024;
+
+    function triggerBrowserDirectDownload(url, filename) {
+      const a = document.createElement('a');
+      a.href = url;
+      if (filename) a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+
+    function renderDownloadDock() {
+      if (!downloadDock || !downloadDockList) return;
+      const tasks = STATE.downloadTasks;
+      if (tasks.length === 0) {
+        downloadDock.classList.remove('visible');
+        downloadDockList.innerHTML = '';
+        return;
       }
+      downloadDock.classList.add('visible');
+      downloadDock.classList.toggle('collapsed', STATE.dlDockCollapsed);
+      if (btnDlDockCollapse) btnDlDockCollapse.textContent = STATE.dlDockCollapsed ? '展开' : '收起';
+
+      const running = tasks.filter(t => t.status === 'running').length;
+      const paused = tasks.filter(t => t.status === 'paused').length;
+      if (dlDockSummary) {
+        dlDockSummary.textContent = running > 0
+          ? \`下载中 (\${running}/\${tasks.length})\`
+          : (paused > 0 ? \`已暂停 (\${paused})\` : \`下载任务 (\${tasks.length})\`);
+      }
+
+      downloadDockList.innerHTML = tasks.map(t => {
+        const pct = t.total > 0 ? Math.min(100, Math.round((t.loaded / t.total) * 100)) : (t.status === 'done' ? 100 : 0);
+        const stateCls = t.status === 'paused' ? ' is-paused' : (t.status === 'done' ? ' is-done' : (t.status === 'error' ? ' is-error' : ''));
+        const bytesTxt = t.total > 0 ? \`\${formatBytes(t.loaded)} / \${formatBytes(t.total)}\` : formatBytes(t.loaded);
+        let statsTxt = bytesTxt;
+        if (t.status === 'running') {
+          const sp = formatSpeed(t.speedBps) || '测速中...';
+          const eta = (t.total > t.loaded && t.speedBps > 0) ? formatEta((t.total - t.loaded) / t.speedBps) : '';
+          statsTxt = [bytesTxt, sp, eta].filter(Boolean).join(' · ');
+        } else if (t.status === 'paused') {
+          statsTxt = \`已暂停 · \${bytesTxt}\`;
+        } else if (t.status === 'done') {
+          statsTxt = \`已完成 · \${bytesTxt}\`;
+        } else if (t.status === 'error') {
+          statsTxt = \`连接中断 · \${bytesTxt}\`;
+        }
+        return \`
+          <div class="dl-task" data-dlid="\${t.id}">
+            <div class="dl-task-top">
+              <span class="dl-task-name" title="\${escapeHtml(t.filename)}">\${escapeHtml(t.filename)}</span>
+              <span class="dl-task-pct">\${t.total > 0 || t.status === 'done' ? (pct + '%') : formatBytes(t.loaded)}</span>
+            </div>
+            <div class="dl-task-bar"><div class="dl-task-fill\${stateCls}" style="width:\${pct}%;"></div></div>
+            <div class="dl-task-foot">
+              <span class="dl-task-stats" title="\${escapeHtml(statsTxt)}">\${escapeHtml(statsTxt)}</span>
+              <div class="dl-task-btns">
+                \${t.status === 'running' ? \`<button type="button" class="dl-mini-btn" data-dl-toggle="\${t.id}">暂停</button>\` : ''}
+                \${(t.status === 'paused' || t.status === 'error') ? \`<button type="button" class="dl-mini-btn" data-dl-toggle="\${t.id}">继续</button>\` : ''}
+                \${t.status !== 'done' ? \`<a class="dl-mini-btn" href="\${escapeHtml(t.url)}" download="\${escapeHtml(t.filename)}" title="交给浏览器原生下载">直下</a>\` : ''}
+                <button type="button" class="dl-mini-btn" data-dl-remove="\${t.id}">\${t.status === 'done' ? '清除' : '取消'}</button>
+              </div>
+            </div>
+          </div>
+        \`;
+      }).join('');
+    }
+
+    function updateDownloadTaskDom(task) {
+      if (!downloadDockList) return;
+      const el = downloadDockList.querySelector(\`[data-dlid="\${task.id}"]\`);
+      if (!el) { renderDownloadDock(); return; }
+      const pct = task.total > 0 ? Math.min(100, Math.round((task.loaded / task.total) * 100)) : (task.status === 'done' ? 100 : 0);
+      const pctEl = el.querySelector('.dl-task-pct');
+      const fillEl = el.querySelector('.dl-task-fill');
+      const statsEl = el.querySelector('.dl-task-stats');
+      if (pctEl) pctEl.textContent = task.total > 0 ? (pct + '%') : formatBytes(task.loaded);
+      if (fillEl) fillEl.style.width = pct + '%';
+      if (statsEl) {
+        const bytesTxt = task.total > 0 ? \`\${formatBytes(task.loaded)} / \${formatBytes(task.total)}\` : formatBytes(task.loaded);
+        const sp = formatSpeed(task.speedBps) || '测速中...';
+        const eta = (task.total > task.loaded && task.speedBps > 0) ? formatEta((task.total - task.loaded) / task.speedBps) : '';
+        statsEl.textContent = [bytesTxt, sp, eta].filter(Boolean).join(' · ');
+      }
+    }
+
+    async function pumpDownloadTask(task, resume) {
+      if (!resume) {
+        task.chunks = [];
+        task.loaded = 0;
+      }
+      task.status = 'running';
+      task.samples = [{ t: performance.now(), b: task.loaded }];
+      task.speedBps = 0;
+      const controller = new AbortController();
+      task.controller = controller;
+      renderDownloadDock();
+
+      const headers = { 'X-Requested-With': 'CF-TextRelay' };
+      const requestedFrom = task.loaded;
+      if (requestedFrom > 0) {
+        headers['Range'] = 'bytes=' + requestedFrom + '-';
+      }
+
+      try {
+        const res = await fetch(task.url, { headers, credentials: 'same-origin', signal: controller.signal });
+        if (res.status === 401) {
+          handleSessionExpired();
+          throw new Error('会话已失效');
+        }
+        if (res.status === 416 && task.total > 0 && task.loaded >= task.total) {
+          finishDownloadTask(task);
+          return;
+        }
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+
+        const ct = res.headers.get('content-type');
+        if (ct) task.mimeType = ct.split(';')[0].trim();
+
+        if (res.status === 206) {
+          const cr = res.headers.get('content-range') || '';
+          const m = cr.match(/bytes\\s+(\\d+)-(\\d+)\\/(\\d+|\\*)/i);
+          if (m) {
+            const startPos = parseInt(m[1], 10);
+            if (startPos !== requestedFrom) {
+              task.chunks = [];
+              task.loaded = 0;
+            }
+            if (m[3] !== '*') task.total = parseInt(m[3], 10);
+          }
+        } else if (res.status === 200) {
+          if (requestedFrom > 0) {
+            task.chunks = [];
+            task.loaded = 0;
+          }
+          const cl = parseInt(res.headers.get('content-length') || '0', 10);
+          if (cl > 0) task.total = cl;
+        }
+
+        if (!res.body || typeof res.body.getReader !== 'function') {
+          const blob = await res.blob();
+          task.chunks = [blob];
+          task.loaded = blob.size;
+          task.total = blob.size;
+          finishDownloadTask(task);
+          return;
+        }
+
+        const reader = res.body.getReader();
+        let lastUi = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (value && value.byteLength) {
+            task.chunks.push(value);
+            task.loaded += value.byteLength;
+            const now = performance.now();
+            task.samples.push({ t: now, b: task.loaded });
+            while (task.samples.length > 2 && now - task.samples[0].t > 1600) {
+              task.samples.shift();
+            }
+            const dt = (now - task.samples[0].t) / 1000;
+            if (dt >= 0.15) {
+              task.speedBps = Math.max(0, (task.loaded - task.samples[0].b) / dt);
+            }
+            if (now - lastUi >= 95) {
+              lastUi = now;
+              updateDownloadTaskDom(task);
+            }
+          }
+        }
+
+        if (task.total > 0 && task.loaded < task.total) {
+          throw new Error('下载流提前中断');
+        }
+        task.total = Math.max(task.total, task.loaded);
+        finishDownloadTask(task);
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        task.status = 'error';
+        renderDownloadDock();
+        showToast(\`\${task.filename} 下载中断，可在右下角点继续续传\`, 'error');
+      } finally {
+        if (task.controller === controller) task.controller = null;
+      }
+    }
+
+    function finishDownloadTask(task) {
+      const blob = new Blob(task.chunks, { type: task.mimeType || 'application/octet-stream' });
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = task.filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(objUrl), 60000);
+      task.chunks = [];
+      task.status = 'done';
+      renderDownloadDock();
+      haptic(8);
+      showToast('已保存 ' + task.filename, 'success');
+    }
+
+    function startResumableDownload({ url, filename, totalSize = 0, mimeType = '' }) {
+      if (!url) return;
+      const safeName = filename || 'download';
+      if (url.startsWith('data:') || totalSize > MAX_STREAM_DL_BYTES || typeof ReadableStream === 'undefined') {
+        triggerBrowserDirectDownload(url, safeName);
+        showToast('已开始下载 ' + safeName, 'success');
+        return;
+      }
+
+      STATE.dlDockCollapsed = false;
+      const existing = STATE.downloadTasks.find(t => t.url === url);
+      if (existing) {
+        if (existing.status === 'running') {
+          renderDownloadDock();
+          showToast('该文件已在下载中', 'info');
+          return;
+        }
+        if (existing.status === 'paused' || existing.status === 'error') {
+          pumpDownloadTask(existing, true);
+          return;
+        }
+        STATE.downloadTasks = STATE.downloadTasks.filter(t => t.id !== existing.id);
+      }
+
+      const task = {
+        id: 'dl-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
+        url,
+        filename: safeName,
+        total: Number(totalSize || 0),
+        loaded: 0,
+        mimeType: mimeType || 'application/octet-stream',
+        status: 'running',
+        chunks: [],
+        samples: [],
+        speedBps: 0,
+        controller: null,
+      };
+      STATE.downloadTasks.unshift(task);
+      if (STATE.downloadTasks.length > 8) {
+        const dropped = STATE.downloadTasks.pop();
+        if (dropped && dropped.controller) dropped.controller.abort();
+      }
+      pumpDownloadTask(task, false);
+    }
+
+    if (downloadDockList) {
+      downloadDockList.addEventListener('click', (e) => {
+        const toggleBtn = e.target.closest('[data-dl-toggle]');
+        if (toggleBtn) {
+          const task = STATE.downloadTasks.find(t => t.id === toggleBtn.getAttribute('data-dl-toggle'));
+          if (!task) return;
+          if (task.status === 'running') {
+            task.status = 'paused';
+            if (task.controller) task.controller.abort();
+            renderDownloadDock();
+          } else if (task.status === 'paused' || task.status === 'error') {
+            pumpDownloadTask(task, true);
+          }
+          return;
+        }
+        const removeBtn = e.target.closest('[data-dl-remove]');
+        if (removeBtn) {
+          const id = removeBtn.getAttribute('data-dl-remove');
+          const task = STATE.downloadTasks.find(t => t.id === id);
+          if (task) {
+            if (task.controller) task.controller.abort();
+            task.chunks = [];
+          }
+          STATE.downloadTasks = STATE.downloadTasks.filter(t => t.id !== id);
+          renderDownloadDock();
+        }
+      });
+    }
+    if (btnDlClearDone) {
+      btnDlClearDone.addEventListener('click', () => {
+        STATE.downloadTasks = STATE.downloadTasks.filter(t => t.status !== 'done');
+        renderDownloadDock();
+      });
+    }
+    if (btnDlDockCollapse) {
+      btnDlDockCollapse.addEventListener('click', () => {
+        STATE.dlDockCollapsed = !STATE.dlDockCollapsed;
+        renderDownloadDock();
+      });
+    }
+
+    async function downloadImageFile(imageUrl, filename, totalSize = 0) {
+      startResumableDownload({
+        url: imageUrl,
+        filename: filename || \`image-\${Date.now()}.png\`,
+        totalSize: Number(totalSize || 0),
+        mimeType: 'image/png',
+      });
     }
 
     async function fetchImageAsPngBlob(imageUrl) {
@@ -3682,11 +4915,11 @@ export function renderHTML(options = {}) {
           const blob = await res.blob();
           const file = new File([blob], fileName || 'image.png', { type: blob.type || 'image/png' });
           if (navigator.canShare && navigator.canShare({ files: [file] })) {
-            await navigator.share({ files: [file], title: title || fileName || 'CF-TextRelay' });
+            await navigator.share({ files: [file], title: title || fileName || "CF-TextRelay" });
             return;
           }
         }
-        await navigator.share({ title: title || 'CF-TextRelay', text: text || '' });
+        await navigator.share({ title: title || "CF-TextRelay", text: text || '' });
       } catch (err) {
         if (err && err.name !== 'AbortError') {
           showToast('调起系统分享失败', 'error');
@@ -3719,11 +4952,19 @@ export function renderHTML(options = {}) {
     });
 
     btnLightboxCopy.addEventListener('click', async () => {
-      if (!STATE.currentLightboxImage) return;
-      const ok = await copyImageToClipboard(STATE.currentLightboxImage.url);
-      if (ok) {
-        lightboxCopyText.textContent = '已复制';
-        setTimeout(() => { lightboxCopyText.textContent = '复制图片'; }, 1800);
+      if (!STATE.currentLightboxImage || btnLightboxCopy.disabled) return;
+      btnLightboxCopy.disabled = true;
+      lightboxCopyText.textContent = '转码中...';
+      try {
+        const ok = await copyImageToClipboard(STATE.currentLightboxImage.url);
+        if (ok) {
+          lightboxCopyText.textContent = '已复制';
+          setTimeout(() => { lightboxCopyText.textContent = '复制图片'; }, 1800);
+        } else {
+          lightboxCopyText.textContent = '复制图片';
+        }
+      } finally {
+        btnLightboxCopy.disabled = false;
       }
     });
 
@@ -3799,6 +5040,15 @@ export function renderHTML(options = {}) {
       if (e.key === '/' && STATE.authenticated && !['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)) {
         e.preventDefault();
         searchInput.focus();
+      }
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'v' && STATE.authenticated) {
+        const ae = document.activeElement;
+        const isEditing = ae && (['INPUT', 'TEXTAREA'].includes(ae.tagName) || ae.isContentEditable);
+        if (!isEditing) {
+          e.preventDefault();
+          quickSendFromClipboard();
+          return;
+        }
       }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && STATE.pendingQueue.length > 0 && document.activeElement !== composerInput) {
         e.preventDefault();
@@ -4098,18 +5348,49 @@ export function renderHTML(options = {}) {
     }
 
     function updateCounts() {
-      let textC = 0, imgC = 0, fileC = 0;
-      for (const m of STATE.messages) {
-        const k = getMsgKind(m);
-        if (k === 'image') imgC++;
-        else if (k === 'file') fileC++;
-        else textC++;
+      let textC = 0, imgC = 0, fileC = 0, starC = 0;
+      if (STATE.typeCounts && STATE.totalCount >= STATE.messages.length) {
+        textC = Number(STATE.typeCounts.text || 0);
+        imgC = Number(STATE.typeCounts.image || 0);
+        fileC = Number(STATE.typeCounts.file || 0);
+        starC = Number(STATE.typeCounts.starred || 0);
+      } else {
+        for (const m of STATE.messages) {
+          const k = getMsgKind(m);
+          if (k === 'image') imgC++;
+          else if (k === 'file') fileC++;
+          else textC++;
+          if (m.starred) starC++;
+        }
       }
-      msgCountBadge.textContent = \`\${STATE.messages.length} 条\`;
-      document.getElementById('countAll').textContent = STATE.messages.length;
+      const realTotal = Math.max(STATE.totalCount || 0, STATE.messages.length);
+      msgCountBadge.textContent = \`\${realTotal} 条\`;
+      document.getElementById('countAll').textContent = realTotal;
+      const starCountEl = document.getElementById('countStarred');
+      if (starCountEl) starCountEl.textContent = starC;
       document.getElementById('countText').textContent = textC;
       document.getElementById('countImage').textContent = imgC;
       document.getElementById('countFile').textContent = fileC;
+      updateLoadMoreBar();
+    }
+
+    function updateLoadMoreBar() {
+      const bar = document.getElementById('loadMoreBar');
+      const info = document.getElementById('loadMoreInfo');
+      const btnMore = document.getElementById('btnLoadMore');
+      const btnAll = document.getElementById('btnLoadAll');
+      if (!bar || !info || !btnMore || !btnAll) return;
+      const remaining = Math.max(0, (STATE.totalCount || 0) - STATE.messages.length);
+      if (STATE.hasMore && remaining > 0) {
+        bar.classList.add('visible');
+        info.textContent = \`已加载 \${STATE.messages.length} / \${STATE.totalCount} 条（还有 \${remaining} 条历史）\`;
+        btnMore.disabled = STATE.loadingMore;
+        btnAll.disabled = STATE.loadingMore;
+        btnMore.textContent = STATE.loadingMore ? '加载中...' : \`加载更多 (+\${Math.min(500, remaining)})\`;
+        btnAll.textContent = STATE.loadingMore ? '请稍候...' : \`加载全部 (\${STATE.totalCount} 条)\`;
+      } else {
+        bar.classList.remove('visible');
+      }
     }
 
     async function fetchMessages(silent = false) {
@@ -4117,13 +5398,18 @@ export function renderHTML(options = {}) {
         setSyncStatus('offline', '离线浏览缓存');
         return;
       }
-      if (!silent) {
+      if (silent) {
+        const nowTs = Date.now();
+        if (nowTs - (STATE.lastSilentSyncAt || 0) < 600) return;
+        STATE.lastSilentSyncAt = nowTs;
+      } else {
         setSyncStatus('syncing', '正在同步...');
       }
 
       try {
         if (!silent) STATE.lastEtag = '';
-        const data = await apiRequest('/api/messages', 'GET', null, false, {
+        const queryLimit = STATE.loadedLimit || 1000;
+        const data = await apiRequest(\`/api/messages?limit=\${queryLimit}&offset=0\`, 'GET', null, false, {
           etag: silent ? STATE.lastEtag : '',
         });
         if (data && data.notModified) {
@@ -4132,6 +5418,9 @@ export function renderHTML(options = {}) {
         }
         if (data && data._etag) STATE.lastEtag = data._etag;
         STATE.messages = data.messages || [];
+        STATE.totalCount = Number(data.total_count ?? STATE.messages.length);
+        if (data.type_counts) STATE.typeCounts = data.type_counts;
+        STATE.hasMore = Boolean(data.has_more ?? (STATE.messages.length < STATE.totalCount));
         if (data.share_domain) STATE.shareDomain = data.share_domain;
         STATE.activeSharesTotal = Number(data.active_shares_total || 0);
         if (sharesHeaderDot) {
@@ -4151,28 +5440,130 @@ export function renderHTML(options = {}) {
       }
     }
 
-    function startPolling() {
-      stopPolling();
-      STATE.pollingInterval = setInterval(() => {
-        if (!document.hidden && navigator.onLine && STATE.authenticated) {
-          fetchMessages(true);
+    async function loadMoreHistory(loadAll = false) {
+      if (STATE.loadingMore || !STATE.hasMore) return;
+      STATE.loadingMore = true;
+      updateLoadMoreBar();
+      try {
+        const offset = STATE.messages.length;
+        const nextChunk = loadAll ? Math.max(STATE.totalCount - offset, 500) : 500;
+        const data = await apiRequest(\`/api/messages?limit=\${nextChunk}&offset=\${offset}\`, 'GET');
+        const incoming = data.messages || [];
+        if (incoming.length > 0) {
+          const seen = new Set(STATE.messages.map(m => m.id));
+          for (const m of incoming) {
+            if (!seen.has(m.id)) {
+              STATE.messages.push(m);
+              seen.add(m.id);
+            }
+          }
         }
-      }, 7000);
+        STATE.totalCount = Number(data.total_count ?? STATE.messages.length);
+        if (data.type_counts) STATE.typeCounts = data.type_counts;
+        STATE.hasMore = Boolean(data.has_more ?? (STATE.messages.length < STATE.totalCount));
+        STATE.loadedLimit = Math.max(STATE.loadedLimit, STATE.messages.length);
+        STATE.lastEtag = '';
+        saveLocalSnapshot(STATE.messages);
+        updateCounts();
+        renderFeed(true);
+      } catch (err) {
+        showToast('加载更多历史失败: ' + err.message, 'error');
+      } finally {
+        STATE.loadingMore = false;
+        updateLoadMoreBar();
+      }
+    }
+
+    function getAdaptivePollDelayMs() {
+      const idleMs = Date.now() - (STATE.lastActivityAt || 0);
+      if (idleMs < 120000) return 10000;   // 活跃交互 2 分钟内：10 秒极速同步
+      if (idleMs < 600000) return 30000;   // 静置 2~10 分钟：30 秒
+      return 60000;                        // 长时间挂机：60 秒低功耗保活
+    }
+
+    function canPollInForeground() {
+      return Boolean(
+        STATE.authenticated &&
+        navigator.onLine &&
+        !document.hidden &&
+        !STATE.trayHidden &&
+        document.hasFocus()
+      );
+    }
+
+    function scheduleNextPoll() {
+      stopPolling();
+      if (!canPollInForeground()) return;
+      STATE.pollingInterval = setTimeout(async () => {
+        STATE.pollingInterval = null;
+        if (!canPollInForeground()) return;
+        await fetchMessages(true);
+        scheduleNextPoll();
+      }, getAdaptivePollDelayMs());
+    }
+
+    function startPolling() {
+      scheduleNextPoll();
     }
 
     function stopPolling() {
       if (STATE.pollingInterval) {
-        clearInterval(STATE.pollingInterval);
+        clearTimeout(STATE.pollingInterval);
         STATE.pollingInterval = null;
       }
     }
 
+    function markUserActivity() {
+      const prevIdle = Date.now() - (STATE.lastActivityAt || 0);
+      STATE.lastActivityAt = Date.now();
+      // 从长时间静置恢复活跃时，重新按 10s 节奏调度
+      if (prevIdle >= 120000 && canPollInForeground()) {
+        scheduleNextPoll();
+      }
+    }
+
+    ['pointerdown', 'keydown', 'input'].forEach((evt) => {
+      window.addEventListener(evt, markUserActivity, { passive: true });
+    });
+
+    // 供 Windows 原生托盘客户端隐藏/唤起时调用：藏进托盘彻底停轮询与动画，唤起秒同步
+    function syncAppPausedClass() {
+      const paused = Boolean(STATE.trayHidden || document.hidden);
+      document.documentElement.classList.toggle('app-paused', paused);
+    }
+
+    window.__textRelayOnTrayStateChange = (hidden) => {
+      STATE.trayHidden = Boolean(hidden);
+      syncAppPausedClass();
+      if (STATE.trayHidden) {
+        stopPolling();
+      } else {
+        STATE.lastActivityAt = Date.now();
+        if (STATE.authenticated) {
+          fetchMessages(true).finally(() => scheduleNextPoll());
+        }
+      }
+    };
+
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && STATE.authenticated) fetchMessages(true);
+      syncAppPausedClass();
+      if (document.hidden) {
+        stopPolling();
+      } else if (STATE.authenticated && !STATE.trayHidden) {
+        STATE.lastActivityAt = Date.now();
+        fetchMessages(true).finally(() => scheduleNextPoll());
+      }
     });
 
     window.addEventListener('focus', () => {
-      if (STATE.authenticated) fetchMessages(true);
+      if (STATE.authenticated && !STATE.trayHidden) {
+        STATE.lastActivityAt = Date.now();
+        fetchMessages(true).finally(() => scheduleNextPoll());
+      }
+    });
+
+    window.addEventListener('blur', () => {
+      stopPolling();
     });
 
     let lastColCount = getColumnCount();
@@ -4271,17 +5662,31 @@ export function renderHTML(options = {}) {
       }, { passive: true });
     })();
 
-    // ===== Upload with XHR Progress =====
-    function uploadWithProgress(formData, onProgress) {
+    // ===== Upload Engine: Small File XHR (Speed/ETA) + >8MB R2 Multipart Resumable =====
+    function uploadWithProgress(formData, onProgress, onXhr) {
       return new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
+        if (onXhr) onXhr(xhr);
         xhr.open('POST', '/api/messages');
         xhr.withCredentials = true;
         xhr.setRequestHeader('X-Requested-With', 'CF-TextRelay');
         xhr.timeout = 15 * 60 * 1000;
+        const samples = [{ t: performance.now(), b: 0 }];
         xhr.upload.onprogress = (e) => {
           if (e.lengthComputable && onProgress) {
-            onProgress(Math.round((e.loaded / e.total) * 100));
+            const now = performance.now();
+            samples.push({ t: now, b: e.loaded });
+            while (samples.length > 2 && now - samples[0].t > 1600) samples.shift();
+            const dt = (now - samples[0].t) / 1000;
+            const speedBps = dt >= 0.15 ? Math.max(0, (e.loaded - samples[0].b) / dt) : 0;
+            const etaSec = speedBps > 0 ? Math.max(0, (e.total - e.loaded) / speedBps) : 0;
+            onProgress({
+              pct: Math.min(99, Math.round((e.loaded / e.total) * 100)),
+              speedBps,
+              etaSec,
+              loaded: e.loaded,
+              total: e.total,
+            });
           }
         };
         xhr.onload = () => {
@@ -4292,10 +5697,247 @@ export function renderHTML(options = {}) {
           if (xhr.status >= 200 && xhr.status < 300) resolve(data);
           else reject(new Error(data.error || ('上传失败 (HTTP ' + xhr.status + ')')));
         };
+        xhr.onabort = () => reject(new Error(UPLOAD_ABORTED_ERR));
         xhr.onerror = () => reject(new Error('网络中断，上传失败'));
         xhr.ontimeout = () => reject(new Error('上传超时，请重试'));
         xhr.send(formData);
       });
+    }
+
+    function uploadSinglePartXhr(url, blob, item, onPartProgress) {
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        item.activeXhrs = item.activeXhrs || [];
+        item.activeXhrs.push(xhr);
+        const cleanup = () => {
+          item.activeXhrs = (item.activeXhrs || []).filter(x => x !== xhr);
+        };
+        xhr.open('PUT', url);
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('X-Requested-With', 'CF-TextRelay');
+        xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+        xhr.timeout = 5 * 60 * 1000;
+        xhr.upload.onprogress = (e) => {
+          if (e.lengthComputable && onPartProgress) onPartProgress(e.loaded);
+        };
+        xhr.onload = () => {
+          cleanup();
+          let data = {};
+          try { data = JSON.parse(xhr.responseText); } catch (_) {}
+          if (xhr.status === 401) { handleSessionExpired(); reject(new Error('会话已失效，请重新解锁')); return; }
+          if (xhr.status >= 200 && xhr.status < 300 && data.etag) {
+            resolve(data);
+          } else {
+            const err = new Error(data.error || ('分片上传失败 (HTTP ' + xhr.status + ')'));
+            err.httpStatus = xhr.status;
+            reject(err);
+          }
+        };
+        xhr.onabort = () => {
+          cleanup();
+          if (item.aborted) reject(new Error(UPLOAD_ABORTED_ERR));
+          else if (item.paused) reject(new Error(UPLOAD_PAUSED_ERR));
+          else reject(new Error('分片上传已中止'));
+        };
+        xhr.onerror = () => { cleanup(); reject(new Error('网络抖动，分片上传中断')); };
+        xhr.ontimeout = () => { cleanup(); reject(new Error('分片上传超时')); };
+        xhr.send(blob);
+      });
+    }
+
+    async function uploadFileMultipartResumable(item, caption, onProgress, allowReinit = true) {
+      const file = item.file;
+      item.paused = false;
+      item.aborted = false;
+      item.activeXhrs = [];
+
+      let ck = readUploadCheckpoint(file);
+      let resumedFromCk = false;
+
+      if (!ck) {
+        const initRes = await apiRequest('/api/uploads/init', 'POST', {
+          file_name: file.name || 'file',
+          file_size: file.size,
+          mime_type: file.type || 'application/octet-stream',
+        });
+        const chunkSize = Number(initRes.chunk_size || MULTIPART_CHUNK_SIZE);
+        const totalParts = Math.max(1, Math.ceil(file.size / chunkSize));
+        ck = {
+          uploadId: initRes.upload_id,
+          fileKey: initRes.file_key,
+          chunkSize,
+          totalParts,
+          uploadedParts: {},
+        };
+        writeUploadCheckpoint(file, ck);
+      } else {
+        resumedFromCk = Object.keys(ck.uploadedParts || {}).length > 0;
+        if (resumedFromCk) {
+          const pct = Math.round((Object.keys(ck.uploadedParts).length / ck.totalParts) * 100);
+          showToast(\`检测到断点，正从 \${pct}% 继续上传 \${file.name}\`, 'info');
+        }
+      }
+
+      const chunkSize = ck.chunkSize || MULTIPART_CHUNK_SIZE;
+      const totalParts = ck.totalParts || Math.max(1, Math.ceil(file.size / chunkSize));
+      const uploadedParts = ck.uploadedParts || {};
+      const partSizes = {};
+      const partLoaded = {};
+      const pendingNumbers = [];
+
+      for (let p = 1; p <= totalParts; p++) {
+        const start = (p - 1) * chunkSize;
+        const end = Math.min(file.size, start + chunkSize);
+        const len = end - start;
+        partSizes[p] = len;
+        if (uploadedParts[String(p)]) {
+          partLoaded[p] = len;
+        } else {
+          partLoaded[p] = 0;
+          pendingNumbers.push(p);
+        }
+      }
+
+      const calcTotalLoaded = () => {
+        let sum = 0;
+        for (let p = 1; p <= totalParts; p++) sum += (partLoaded[p] || 0);
+        return Math.min(file.size, sum);
+      };
+
+      const initialLoaded = calcTotalLoaded();
+      const samples = [{ t: performance.now(), b: initialLoaded }];
+      let lastReportAt = 0;
+
+      const emitProgress = (force = false) => {
+        const now = performance.now();
+        if (!force && now - lastReportAt < 90) return;
+        lastReportAt = now;
+        const loaded = calcTotalLoaded();
+        samples.push({ t: now, b: loaded });
+        while (samples.length > 2 && now - samples[0].t > 1800) samples.shift();
+        const dt = (now - samples[0].t) / 1000;
+        const speedBps = dt >= 0.2 ? Math.max(0, (loaded - samples[0].b) / dt) : 0;
+        const etaSec = speedBps > 0 ? Math.max(0, (file.size - loaded) / speedBps) : 0;
+        const pct = Math.min(99, Math.round((loaded / Math.max(1, file.size)) * 100));
+        if (onProgress) onProgress({ pct, speedBps, etaSec, loaded, total: file.size });
+      };
+
+      emitProgress(true);
+
+      let cursor = 0;
+      let fatalErr = null;
+      let needReinit = false;
+      const CONCURRENCY = 2;
+
+      async function worker() {
+        while (cursor < pendingNumbers.length && !fatalErr && !item.paused && !item.aborted) {
+          const partNumber = pendingNumbers[cursor++];
+          const start = (partNumber - 1) * chunkSize;
+          const end = Math.min(file.size, start + chunkSize);
+          const slice = file.slice(start, end);
+          const url = \`/api/uploads/part?upload_id=\${encodeURIComponent(ck.uploadId)}&key=\${encodeURIComponent(ck.fileKey)}&part_number=\${partNumber}\`;
+
+          let attempt = 0;
+          while (attempt < 3) {
+            if (item.aborted) throw new Error(UPLOAD_ABORTED_ERR);
+            if (item.paused) throw new Error(UPLOAD_PAUSED_ERR);
+            try {
+              partLoaded[partNumber] = 0;
+              const res = await uploadSinglePartXhr(url, slice, item, (loadedInPart) => {
+                partLoaded[partNumber] = Math.min(partSizes[partNumber], loadedInPart);
+                emitProgress(false);
+              });
+              partLoaded[partNumber] = partSizes[partNumber];
+              uploadedParts[String(partNumber)] = res.etag;
+              ck.uploadedParts = uploadedParts;
+              writeUploadCheckpoint(file, ck);
+              emitProgress(true);
+              break;
+            } catch (err) {
+              if (err && (err.message === UPLOAD_PAUSED_ERR || err.message === UPLOAD_ABORTED_ERR)) {
+                partLoaded[partNumber] = 0;
+                throw err;
+              }
+              // 若复用的 R2 uploadId 已过期失效，清断点后允许自动重建一次
+              if (resumedFromCk && allowReinit && err && (err.httpStatus === 404 || err.httpStatus === 400 || /NoSuchUpload|invalid|expired/i.test(err.message || ''))) {
+                needReinit = true;
+                throw err;
+              }
+              attempt++;
+              partLoaded[partNumber] = 0;
+              if (attempt >= 3) throw err;
+              const delayMs = 800 * Math.pow(2, attempt - 1);
+              await new Promise(r => setTimeout(r, delayMs));
+            }
+          }
+        }
+      }
+
+      const workers = Array.from({ length: Math.min(CONCURRENCY, Math.max(1, pendingNumbers.length)) }, () =>
+        worker().catch((err) => {
+          if (!fatalErr) fatalErr = err;
+        })
+      );
+      await Promise.all(workers);
+
+      if (needReinit && allowReinit && !item.paused && !item.aborted) {
+        clearUploadCheckpoint(file);
+        return uploadFileMultipartResumable(item, caption, onProgress, false);
+      }
+
+      if (item.aborted) throw new Error(UPLOAD_ABORTED_ERR);
+      if (item.paused) throw new Error(UPLOAD_PAUSED_ERR);
+      if (fatalErr) throw fatalErr;
+
+      const orderedParts = [];
+      for (let p = 1; p <= totalParts; p++) {
+        const etag = uploadedParts[String(p)];
+        if (!etag) throw new Error(\`缺少第 \${p} 片校验信息，请重试续传\`);
+        orderedParts.push({ partNumber: p, etag });
+      }
+
+      const doneRes = await apiRequest('/api/uploads/complete', 'POST', {
+        upload_id: ck.uploadId,
+        file_key: ck.fileKey,
+        file_name: file.name || 'file',
+        file_size: file.size,
+        mime_type: file.type || 'application/octet-stream',
+        content: caption || '',
+        parts: orderedParts,
+      });
+
+      clearUploadCheckpoint(file);
+      if (onProgress) onProgress({ pct: 100, speedBps: 0, etaSec: 0, loaded: file.size, total: file.size });
+      return doneRes;
+    }
+
+    async function uploadFileSmart(item, caption, onProgress) {
+      if (item.file.size > MULTIPART_THRESHOLD) {
+        return uploadFileMultipartResumable(item, caption, onProgress);
+      }
+      const formData = new FormData();
+      formData.append('file', item.file);
+      if (caption) formData.append('content', caption);
+      item.activeXhrs = [];
+      return uploadWithProgress(formData, onProgress, (xhr) => {
+        item.activeXhrs = [xhr];
+      });
+    }
+
+    function updatePendingItemDomProgress(item, progressInfo, prefixLabel = '') {
+      item.progress = progressInfo.pct;
+      item.speedBps = progressInfo.speedBps || 0;
+      item.etaSec = progressInfo.etaSec || 0;
+      btnSendLabel.textContent = prefixLabel ? \`\${prefixLabel} \${item.progress}%\` : \`\${item.progress}%\`;
+      const tile = pendingQueueWrap.querySelector(\`[data-qid="\${item.id}"]\`);
+      if (tile) {
+        const ov = tile.querySelector('.pending-tile-overlay');
+        if (ov) ov.textContent = item.progress + '%';
+        const fill = tile.querySelector('.pending-tile-bar-fill, .upload-progress-fill');
+        if (fill) fill.style.width = item.progress + '%';
+        const sz = tile.querySelector('.pending-image-size');
+        if (sz) sz.textContent = formatPendingSubText(item);
+      }
     }
 
     async function sendMessage() {
@@ -4312,6 +5954,7 @@ export function renderHTML(options = {}) {
       let sentFiles = 0;
       let sentText = false;
       let failedCount = 0;
+      let pausedCount = 0;
 
       try {
         if (queueCount === 0) {
@@ -4323,32 +5966,17 @@ export function renderHTML(options = {}) {
           composerInput.style.height = 'auto';
           charCount.textContent = '0 字符';
         } else if (queueCount === 1) {
-          // Single attachment: preserve attaching optional caption/text onto the card
           const item = STATE.pendingQueue[0];
           item.status = 'uploading';
-          item.progress = 2;
+          item.progress = Math.max(getUploadCheckpointPct(item.file), 1);
+          item.speedBps = 0;
+          item.etaSec = 0;
           item.errorMsg = '';
           renderPendingQueue();
-          btnSendLabel.textContent = '0%';
-
-          const formData = new FormData();
-          formData.append('file', item.file);
-          if (content) formData.append('content', content);
+          btnSendLabel.textContent = item.progress + '%';
 
           try {
-            await uploadWithProgress(formData, (pct) => {
-              item.progress = pct;
-              btnSendLabel.textContent = pct + '%';
-              const tile = pendingQueueWrap.querySelector(\`[data-qid="\${item.id}"]\`);
-              if (tile) {
-                const ov = tile.querySelector('.pending-tile-overlay');
-                if (ov) ov.textContent = pct + '%';
-                const fill = tile.querySelector('.pending-tile-bar-fill, .upload-progress-fill');
-                if (fill) fill.style.width = pct + '%';
-                const sz = tile.querySelector('.pending-image-size');
-                if (sz) sz.textContent = \`上传中 \${pct}% · \${formatBytes(item.file.size)}\`;
-              }
-            });
+            await uploadFileSmart(item, content, (info) => updatePendingItemDomProgress(item, info));
             if (item.kind === 'image') sentImages++;
             else sentFiles++;
             if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
@@ -4358,12 +5986,22 @@ export function renderHTML(options = {}) {
             composerInput.style.height = 'auto';
             charCount.textContent = '0 字符';
           } catch (err) {
-            item.status = 'error';
-            item.errorMsg = err.message || '上传失败';
-            failedCount++;
+            if (err && err.message === UPLOAD_PAUSED_ERR) {
+              item.status = 'paused';
+              pausedCount++;
+            } else if (err && err.message === UPLOAD_ABORTED_ERR) {
+              if (item.previewUrl) URL.revokeObjectURL(item.previewUrl);
+              STATE.pendingQueue = STATE.pendingQueue.filter(x => x.id !== item.id);
+            } else {
+              item.status = 'error';
+              const ckPct = getUploadCheckpointPct(item.file);
+              item.errorMsg = ckPct > 0
+                ? \`网络中断，已保留断点 \${ckPct}%（点发送续传）\`
+                : (err.message || '上传失败');
+              failedCount++;
+            }
           }
         } else {
-          // Multiple attachments: auto-split text, images, and files into independent cards
           if (content) {
             btnSendLabel.textContent = '发文本';
             await apiRequest('/api/messages', 'POST', { content });
@@ -4378,29 +6016,17 @@ export function renderHTML(options = {}) {
           const total = snapshot.length;
           for (let i = 0; i < total; i++) {
             const item = snapshot[i];
+            if (!STATE.pendingQueue.some(x => x.id === item.id)) continue;
             item.status = 'uploading';
-            item.progress = 2;
+            item.progress = Math.max(getUploadCheckpointPct(item.file), 1);
+            item.speedBps = 0;
+            item.etaSec = 0;
             item.errorMsg = '';
             renderPendingQueue();
             btnSendLabel.textContent = \`\${i + 1}/\${total}\`;
 
-            const formData = new FormData();
-            formData.append('file', item.file);
-
             try {
-              await uploadWithProgress(formData, (pct) => {
-                item.progress = pct;
-                btnSendLabel.textContent = \`\${i + 1}/\${total} \${pct}%\`;
-                const tile = pendingQueueWrap.querySelector(\`[data-qid="\${item.id}"]\`);
-                if (tile) {
-                  const ov = tile.querySelector('.pending-tile-overlay');
-                  if (ov) ov.textContent = pct + '%';
-                  const fill = tile.querySelector('.pending-tile-bar-fill, .upload-progress-fill');
-                  if (fill) fill.style.width = pct + '%';
-                  const sz = tile.querySelector('.pending-image-size');
-                  if (sz) sz.textContent = \`上传中 \${pct}% · \${formatBytes(item.file.size)}\`;
-                }
-              });
+              await uploadFileSmart(item, '', (info) => updatePendingItemDomProgress(item, info, \`\${i + 1}/\${total}\`));
               if (item.kind === 'image') sentImages++;
               else sentFiles++;
               const remIdx = STATE.pendingQueue.findIndex(x => x.id === item.id);
@@ -4410,10 +6036,26 @@ export function renderHTML(options = {}) {
               }
               renderPendingQueue();
             } catch (err) {
-              item.status = 'error';
-              item.errorMsg = err.message || '上传失败';
-              failedCount++;
-              renderPendingQueue();
+              if (err && err.message === UPLOAD_PAUSED_ERR) {
+                item.status = 'paused';
+                pausedCount++;
+                renderPendingQueue();
+              } else if (err && err.message === UPLOAD_ABORTED_ERR) {
+                const remIdx = STATE.pendingQueue.findIndex(x => x.id === item.id);
+                if (remIdx !== -1) {
+                  const [abItem] = STATE.pendingQueue.splice(remIdx, 1);
+                  if (abItem && abItem.previewUrl) URL.revokeObjectURL(abItem.previewUrl);
+                }
+                renderPendingQueue();
+              } else {
+                item.status = 'error';
+                const ckPct = getUploadCheckpointPct(item.file);
+                item.errorMsg = ckPct > 0
+                  ? \`网络中断，已保留断点 \${ckPct}%（点发送续传）\`
+                  : (err.message || '上传失败');
+                failedCount++;
+                renderPendingQueue();
+              }
             }
           }
         }
@@ -4425,13 +6067,16 @@ export function renderHTML(options = {}) {
 
         if (okParts.length > 0) {
           haptic(10);
+          STATE.renderedBatchLimit = RENDER_BATCH_STEP;
           await fetchMessages(true);
         }
 
         if (failedCount > 0 && okParts.length > 0) {
-          showToast(\`已同步 \${okParts.join('、')}，另有 \${failedCount} 项失败可重点发送\`, 'error');
+          showToast(\`已同步 \${okParts.join('、')}，另有 \${failedCount} 项中断（已存断点可续传）\`, 'error');
         } else if (failedCount > 0) {
-          showToast(\`\${failedCount} 项上传失败，请检查网络后重试\`, 'error');
+          showToast(\`\${failedCount} 项上传中断，断点进度已保留，恢复网络后点发送即可续传\`, 'error');
+        } else if (pausedCount > 0 && okParts.length === 0) {
+          // 暂停动作已在点击暂停时提示
         } else if (okParts.length > 0) {
           showToast(
             queueCount > 1 ? \`已自动分开同步：\${okParts.join('、')}\` : \`已同步 \${okParts.join('、')}\`,
@@ -4541,7 +6186,11 @@ export function renderHTML(options = {}) {
     function getFilteredMessages() {
       return STATE.messages.filter(m => {
         const kind = getMsgKind(m);
-        if (STATE.filterType !== 'all' && kind !== STATE.filterType) return false;
+        if (STATE.filterType === 'starred') {
+          if (!m.starred) return false;
+        } else if (STATE.filterType !== 'all' && kind !== STATE.filterType) {
+          return false;
+        }
         if (STATE.searchQuery) {
           const q = STATE.searchQuery.toLowerCase();
           if (q === '图片' || q === '[图片]' || q === 'image') return kind === 'image';
@@ -4554,9 +6203,9 @@ export function renderHTML(options = {}) {
     }
 
     function buildRenderKey() {
-      const sig = STATE.messages.map(m => \`\${m.id}:\${m.pinned || 0}:\${m.share_count || 0}:\${m.created_at}:\${m.file_name || ''}\`).join(',');
+      const sig = STATE.messages.map(m => \`\${m.id}:\${m.pinned || 0}:\${m.starred || 0}:\${m.share_count || 0}:\${m.created_at}:\${m.file_name || ''}\`).join(',');
       const exp = Array.from(STATE.expandedIds).sort().join(',');
-      return \`\${sig}|\${STATE.filterType}|\${STATE.searchQuery}|\${STATE.selectMode ? 1 : 0}|\${getColumnCount()}|\${exp}\`;
+      return \`\${sig}|\${STATE.filterType}|\${STATE.searchQuery}|\${STATE.selectMode ? 1 : 0}|\${getColumnCount()}|\${STATE.renderedBatchLimit}|\${exp}\`;
     }
 
     function syncSelectionState() {
@@ -4592,18 +6241,21 @@ export function renderHTML(options = {}) {
       const filtered = getFilteredMessages();
       if (filtered.length === 0) {
         renderEmptyState();
+        if (renderBatchSentinel) renderBatchSentinel.classList.remove('visible');
         updateSelectionBar();
         return;
       }
 
       const shareSupported = canNativeShare();
+      const visibleSlice = filtered.slice(0, STATE.renderedBatchLimit);
 
-      const items = filtered.map(msg => {
+      const items = visibleSlice.map(msg => {
         const isSelected = STATE.selectedIds.has(msg.id);
         const kind = getMsgKind(msg);
         const isImage = kind === 'image';
         const isFile = kind === 'file';
         const isPinned = !!msg.pinned;
+        const isStarred = !!msg.starred;
         const shareCount = Number(msg.share_count || (msg.shares ? msg.shares.length : 0));
         const isExpanded = STATE.expandedIds.has(msg.id);
         const imageUrl = isImage ? getMessageImageUrl(msg) : '';
@@ -4614,6 +6266,7 @@ export function renderHTML(options = {}) {
         const fileUrl = isFile && msg.file_key
           ? (\`/api/files/\${encodeURIComponent(msg.file_key)}?download=\${encodeURIComponent(fileName)}\`)
           : '';
+        const fileSizeNum = Number(msg.file_size || 0);
 
         const rawText = (msg.content && !msg.content.startsWith('data:image/')) ? msg.content : '';
         const hasTextBody = rawText.trim().length > 0;
@@ -4641,11 +6294,12 @@ export function renderHTML(options = {}) {
         }
 
         const html = \`
-          <article class="msg-card\${isPinned ? ' is-pinned' : ''}\${isSelected ? ' selected' : ''}\${renderedIds.size > 0 && !renderedIds.has(msg.id) ? ' card-enter' : ''}" data-id="\${msg.id}">
+          <article class="msg-card\${isPinned ? ' is-pinned' : ''}\${isStarred ? ' is-starred' : ''}\${isSelected ? ' selected' : ''}\${renderedIds.size > 0 && !renderedIds.has(msg.id) ? ' card-enter' : ''}" data-id="\${msg.id}">
             <div class="msg-header">
               <div class="msg-meta">
                 \${STATE.selectMode ? \`<input type="checkbox" class="msg-checkbox item-select-cb" data-id="\${msg.id}" \${isSelected ? 'checked' : ''} aria-label="选择此条记录">\` : ''}
                 \${isPinned ? \`<span class="pin-badge" title="已置顶"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M16 3a1 1 0 0 1 .7.3l4 4a1 1 0 0 1-.45 1.66l-4.12 1.03-2.7 2.7.92 4.6a1 1 0 0 1-1.69.9L9 14.54l-4.3 4.3a1 1 0 0 1-1.4-1.42L7.58 13.1 3.93 9.46a1 1 0 0 1 .9-1.69l4.6.92 2.7-2.7 1.03-4.12A1 1 0 0 1 14.13 1.1L16 3z"/></svg></span>\` : ''}
+                \${isStarred ? \`<span class="star-badge" title="已收藏"><svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg></span>\` : ''}
                 <span class="msg-time" title="\${new Date(msg.created_at).toLocaleString()}">\${formatTime(msg.created_at)}</span>
                 <span class="msg-tag \${isImage ? 'image-tag' : (isFile ? 'file-tag' : '')}">\${tagInner}</span>
                 \${shareCount > 0 ? \`<span class="share-pill-tag" title="已有 \${shareCount} 条有效外链">外链</span>\` : ''}
@@ -4668,7 +6322,7 @@ export function renderHTML(options = {}) {
                       <line x1="12" y1="2" x2="12" y2="15"/>
                     </svg>
                   </button>\` : ''}
-                  <button class="btn-card-icon btn-download-image-card" data-img="\${encodeURIComponent(imageUrl)}" data-name="\${encodeURIComponent(fileName)}" title="保存原图" aria-label="保存原图">
+                  <button class="btn-card-icon btn-download-image-card" data-img="\${encodeURIComponent(imageUrl)}" data-name="\${encodeURIComponent(fileName)}" data-size="\${fileSizeNum}" title="保存原图" aria-label="保存原图">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
                       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                       <polyline points="7 10 12 15 17 10"/>
@@ -4676,7 +6330,7 @@ export function renderHTML(options = {}) {
                     </svg>
                   </button>
                 \` : (isFile && !hasTextBody ? \`
-                  <button class="btn-card-copy btn-download-file-card" data-url="\${encodeURIComponent(fileUrl)}" data-name="\${encodeURIComponent(fileName)}" title="下载原文件 (\${safeFileName})">
+                  <button class="btn-card-copy btn-download-file-card" data-url="\${encodeURIComponent(fileUrl)}" data-name="\${encodeURIComponent(fileName)}" data-size="\${fileSizeNum}" title="下载原文件 (\${safeFileName})">
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
                       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                       <polyline points="7 10 12 15 17 10"/>
@@ -4701,7 +6355,7 @@ export function renderHTML(options = {}) {
                     </svg>
                   </button>\` : ''}
                   \${isFile ? \`
-                  <button class="btn-card-icon btn-download-file-card" data-url="\${encodeURIComponent(fileUrl)}" data-name="\${encodeURIComponent(fileName)}" title="下载原文件 (\${safeFileName})" aria-label="下载原文件">
+                  <button class="btn-card-icon btn-download-file-card" data-url="\${encodeURIComponent(fileUrl)}" data-name="\${encodeURIComponent(fileName)}" data-size="\${fileSizeNum}" title="下载原文件 (\${safeFileName})" aria-label="下载原文件">
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75">
                       <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
                       <polyline points="7 10 12 15 17 10"/>
@@ -4722,6 +6376,11 @@ export function renderHTML(options = {}) {
                     <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
                   </svg>
                 </button>
+                <button class="btn-card-icon btn-star-card\${isStarred ? ' starred-active' : ''}" data-id="\${msg.id}" title="\${isStarred ? '取消收藏' : '收藏记录'}" aria-label="\${isStarred ? '取消收藏' : '收藏记录'}">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="\${isStarred ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                    <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+                  </svg>
+                </button>
                 <button class="btn-card-icon btn-pin-card\${isPinned ? ' pinned-active' : ''}" data-id="\${msg.id}" title="\${isPinned ? '取消置顶' : '置顶记录'}" aria-label="\${isPinned ? '取消置顶' : '置顶记录'}">
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="\${isPinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                     <line x1="12" y1="17" x2="12" y2="22"/>
@@ -4738,29 +6397,39 @@ export function renderHTML(options = {}) {
             </div>
 
             \${isFile ? \`
-              <a href="\${fileUrl}" download="\${safeFileName}" class="msg-file-tile" title="点击下载 \${safeFileName}">
+              <a href="\${fileUrl}" download="\${safeFileName}" class="msg-file-tile" data-url="\${encodeURIComponent(fileUrl)}" data-name="\${encodeURIComponent(fileName)}" data-size="\${fileSizeNum}" title="点击流式下载（支持测速与断点续传）">
                 <div class="msg-file-ext">\${fileExt}</div>
                 <div class="msg-file-info">
                   <span class="msg-file-name">\${safeFileName}</span>
-                  <span class="msg-file-meta">\${msg.file_size ? formatBytes(msg.file_size) : '原始文件'} · 点击原名下载</span>
+                  <span class="msg-file-meta">\${msg.file_size ? formatBytes(msg.file_size) : '原始文件'} · 点击流式下载（支持断点续传）</span>
                 </div>
               </a>
             \` : ''}
 
             \${hasTextBody ? \`
               <div class="msg-body-wrap">
-                <div class="msg-content\${isCode ? ' is-code' : ''}\${clampable && !isExpanded ? ' clamped' : ''}">\${escapeAndLinkify(rawText, isCode)}</div>
-                \${clampable ? \`
-                  <button class="btn-expand-text" data-id="\${msg.id}">
-                    <span>\${isExpanded ? '收起内容' : '展开全文'}</span>
+                <div class="msg-content\${isCode ? ' is-code' : ''}\${clampable && !isExpanded ? ' clamped' : ''}" data-id="\${msg.id}" title="双击正文快速复制全文">\${escapeAndLinkify(rawText, isCode)}</div>
+                <div class="msg-body-actions">
+                  \${clampable ? \`
+                    <button class="btn-expand-text" data-id="\${msg.id}">
+                      <span>\${isExpanded ? '收起内容' : '展开全文'}</span>
+                    </button>
+                  \` : ''}
+                  <button class="btn-partial-copy" data-id="\${msg.id}" title="自由划选、按行或分词提取复制部分文字">
+                    <svg width="11.5" height="11.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M5 3a2 2 0 0 0-2 2"/><path d="M19 3a2 2 0 0 1 2 2"/>
+                      <path d="M21 19a2 2 0 0 1-2 2"/><path d="M5 21a2 2 0 0 1-2-2"/>
+                      <rect x="7" y="7" width="10" height="10" rx="1"/>
+                    </svg>
+                    <span>部分复制</span>
                   </button>
-                \` : ''}
+                </div>
               </div>
             \` : ''}
 
             \${isImage ? \`
               <div class="msg-image-wrap" data-img="\${encodeURIComponent(imageUrl)}" data-name="\${encodeURIComponent(fileName)}" title="点击查看大图">
-                <img src="\${imageUrl}" alt="流转图片" class="msg-image-img" loading="lazy">
+                <img src="\${imageUrl}" alt="流转图片" class="msg-image-img" loading="lazy" decoding="async">
                 <div class="msg-image-badge">\${msg.file_size ? formatBytes(msg.file_size) : '高清大图'}</div>
               </div>
             \` : ''}
@@ -4772,7 +6441,14 @@ export function renderHTML(options = {}) {
 
       layoutCards(items);
       renderedIds = new Set(STATE.messages.map(m => m.id));
-      bindCardEvents();
+      if (renderBatchSentinel && renderBatchInfo) {
+        if (filtered.length > visibleSlice.length) {
+          renderBatchSentinel.classList.add('visible');
+          renderBatchInfo.textContent = \`已展示 \${visibleSlice.length} / \${filtered.length} 条 · 滚动自动加载\`;
+        } else {
+          renderBatchSentinel.classList.remove('visible');
+        }
+      }
       updateSelectionBar();
     }
 
@@ -4862,86 +6538,180 @@ export function renderHTML(options = {}) {
       document.body.removeChild(textarea);
     }
 
-    function bindCardEvents() {
-      // Copy Text
-      document.querySelectorAll('.btn-copy-text-card').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
+    // ===== Optimistic Star Toggle (Zero Full-Page Flicker) =====
+    async function toggleStarMessage(id, btnEl) {
+      const msg = STATE.messages.find(m => m.id === id);
+      if (!msg) return;
+      const prevStar = msg.starred ? 1 : 0;
+      const nextStar = prevStar ? 0 : 1;
+
+      const applyVisual = (starVal) => {
+        msg.starred = starVal;
+        const card = btnEl ? btnEl.closest('.msg-card') : streamFeed.querySelector(\`.msg-card[data-id="\${id}"]\`);
+        if (card) {
+          card.classList.toggle('is-starred', !!starVal);
+          const starBtn = card.querySelector('.btn-star-card');
+          if (starBtn) {
+            starBtn.classList.toggle('starred-active', !!starVal);
+            starBtn.title = starVal ? '取消收藏' : '收藏记录';
+            const svg = starBtn.querySelector('svg');
+            if (svg) svg.setAttribute('fill', starVal ? 'currentColor' : 'none');
+          }
+          const meta = card.querySelector('.msg-meta');
+          if (meta) {
+            const existingBadge = meta.querySelector('.star-badge');
+            if (starVal && !existingBadge) {
+              const span = document.createElement('span');
+              span.className = 'star-badge';
+              span.title = '已收藏';
+              span.innerHTML = '<svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" stroke="none"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/></svg>';
+              const timeEl = meta.querySelector('.msg-time');
+              if (timeEl) meta.insertBefore(span, timeEl);
+              else meta.prepend(span);
+            } else if (!starVal && existingBadge) {
+              existingBadge.remove();
+            }
+          }
+        }
+      };
+
+      // 局部乐观刷新：不触发整页闪烁，仅在「收藏」标签内取消收藏时移除卡片
+      if (STATE.typeCounts) {
+        STATE.typeCounts.starred = Math.max(0, Number(STATE.typeCounts.starred || 0) + (nextStar ? 1 : -1));
+      }
+      applyVisual(nextStar);
+      updateCounts();
+      lastRenderKey = buildRenderKey();
+      if (STATE.filterType === 'starred' && !nextStar) {
+        renderFeed(true);
+      }
+      haptic(8);
+
+      try {
+        const res = await apiRequest(\`/api/messages/\${id}/star\`, 'POST');
+        msg.starred = res.starred ? 1 : 0;
+        saveLocalSnapshot(STATE.messages);
+        showToast(msg.starred ? '已加入收藏' : '已取消收藏', 'info');
+      } catch (err) {
+        if (STATE.typeCounts) {
+          STATE.typeCounts.starred = Math.max(0, Number(STATE.typeCounts.starred || 0) + (prevStar ? 1 : -1));
+        }
+        applyVisual(prevStar);
+        updateCounts();
+        if (STATE.filterType === 'starred') renderFeed(true);
+        showToast('收藏操作失败: ' + err.message, 'error');
+      }
+    }
+
+    // ===== Single-Point Event Delegation for Feed (Replaces 3300+ per-card listeners) =====
+    (function initFeedEventDelegation() {
+      const DELETE_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
+
+      streamFeed.addEventListener('click', async (e) => {
+        // 1. Copy Text
+        const copyTextBtn = e.target.closest('.btn-copy-text-card');
+        if (copyTextBtn) {
           e.stopPropagation();
-          const text = decodeURIComponent(btn.getAttribute('data-copy'));
+          const text = decodeURIComponent(copyTextBtn.getAttribute('data-copy') || '');
           try {
             await navigator.clipboard.writeText(text);
             haptic(8);
-            const span = btn.querySelector('span');
-            btn.classList.add('copied');
+            const span = copyTextBtn.querySelector('span');
+            copyTextBtn.classList.add('copied');
             if (span) span.textContent = '已复制';
             showToast('已复制到剪贴板', 'success');
             setTimeout(() => {
-              btn.classList.remove('copied');
+              copyTextBtn.classList.remove('copied');
               if (span) span.textContent = '复制';
             }, 1600);
           } catch (_) {
             fallbackCopy(text);
           }
-        });
-      });
+          return;
+        }
 
-      // Copy Image
-      document.querySelectorAll('.btn-copy-image-card').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
+        // 2. Copy Image (with instant transcoding feedback)
+        const copyImgBtn = e.target.closest('.btn-copy-image-card');
+        if (copyImgBtn) {
           e.stopPropagation();
-          const imgUrl = decodeURIComponent(btn.getAttribute('data-img'));
-          const span = btn.querySelector('span');
-          const ok = await copyImageToClipboard(imgUrl);
-          if (ok) {
-            btn.classList.add('copied');
-            if (span) span.textContent = '已复制';
-            setTimeout(() => {
-              btn.classList.remove('copied');
-              if (span) span.textContent = '复制';
-            }, 1800);
+          if (copyImgBtn.disabled) return;
+          const imgUrl = decodeURIComponent(copyImgBtn.getAttribute('data-img') || '');
+          const span = copyImgBtn.querySelector('span');
+          copyImgBtn.disabled = true;
+          if (span) span.textContent = '转码中';
+          try {
+            const ok = await copyImageToClipboard(imgUrl);
+            if (ok) {
+              copyImgBtn.classList.add('copied');
+              if (span) span.textContent = '已复制';
+              setTimeout(() => {
+                copyImgBtn.classList.remove('copied');
+                if (span) span.textContent = '复制';
+              }, 1800);
+            } else if (span) {
+              span.textContent = '复制';
+            }
+          } finally {
+            copyImgBtn.disabled = false;
           }
-        });
-      });
+          return;
+        }
 
-      // Native System Share
-      document.querySelectorAll('.btn-share-card').forEach(btn => {
-        btn.addEventListener('click', (e) => {
+        // 3. Native System Share
+        const shareBtn = e.target.closest('.btn-share-card');
+        if (shareBtn) {
           e.stopPropagation();
-          const img = btn.getAttribute('data-img');
-          const txt = btn.getAttribute('data-text');
-          const name = decodeURIComponent(btn.getAttribute('data-name') || '');
+          const img = shareBtn.getAttribute('data-img');
+          const txt = shareBtn.getAttribute('data-text');
+          const name = decodeURIComponent(shareBtn.getAttribute('data-name') || '');
           nativeShareItem({
             imageUrl: img ? decodeURIComponent(img) : '',
             text: txt ? decodeURIComponent(txt) : '',
             fileName: name,
           });
-        });
-      });
+          return;
+        }
 
-      // Expand / Collapse Long Text
-      document.querySelectorAll('.btn-expand-text').forEach(btn => {
-        btn.addEventListener('click', (e) => {
+        // 4. Expand / Collapse Long Text
+        const expBtn = e.target.closest('.btn-expand-text');
+        if (expBtn) {
           e.stopPropagation();
-          const id = btn.getAttribute('data-id');
+          const id = expBtn.getAttribute('data-id');
           if (STATE.expandedIds.has(id)) STATE.expandedIds.delete(id);
           else STATE.expandedIds.add(id);
           renderFeed();
-        });
-      });
+          return;
+        }
 
-      // External Share Link Modal
-      document.querySelectorAll('.btn-link-share-card').forEach(btn => {
-        btn.addEventListener('click', (e) => {
+        // 5. Partial / Selective Copy Modal
+        const pcBtn = e.target.closest('.btn-partial-copy');
+        if (pcBtn) {
           e.stopPropagation();
-          openShareCreateModal(btn.getAttribute('data-id'));
-        });
-      });
+          openPartialCopyModal(pcBtn.getAttribute('data-id'));
+          return;
+        }
 
-      // Pin / Unpin
-      document.querySelectorAll('.btn-pin-card').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
+        // 6. External Share Link Modal
+        const linkBtn = e.target.closest('.btn-link-share-card');
+        if (linkBtn) {
           e.stopPropagation();
-          const id = btn.getAttribute('data-id');
+          openShareCreateModal(linkBtn.getAttribute('data-id'));
+          return;
+        }
+
+        // 7. Star / Unstar (Optimistic)
+        const starBtn = e.target.closest('.btn-star-card');
+        if (starBtn) {
+          e.stopPropagation();
+          toggleStarMessage(starBtn.getAttribute('data-id'), starBtn);
+          return;
+        }
+
+        // 8. Pin / Unpin
+        const pinBtn = e.target.closest('.btn-pin-card');
+        if (pinBtn) {
+          e.stopPropagation();
+          const id = pinBtn.getAttribute('data-id');
           try {
             const res = await apiRequest(\`/api/messages/\${id}/pin\`, 'POST');
             haptic(8);
@@ -4950,78 +6720,80 @@ export function renderHTML(options = {}) {
           } catch (err) {
             showToast('操作失败: ' + err.message, 'error');
           }
-        });
-      });
+          return;
+        }
 
-      // Download TXT / Image / Raw File
-      document.querySelectorAll('.btn-download-text-card').forEach(btn => {
-        btn.addEventListener('click', (e) => {
+        // 9. Download TXT / Image / Raw File (Streaming + Speed + Range Resume)
+        const dlTxtBtn = e.target.closest('.btn-download-text-card');
+        if (dlTxtBtn) {
           e.stopPropagation();
-          const content = decodeURIComponent(btn.getAttribute('data-content'));
-          const time = btn.getAttribute('data-time') || Date.now();
+          const content = decodeURIComponent(dlTxtBtn.getAttribute('data-content') || '');
+          const time = dlTxtBtn.getAttribute('data-time') || Date.now();
           downloadTextAsFile(buildSmartTxtFilename(content, time), content);
-        });
-      });
+          return;
+        }
 
-      document.querySelectorAll('.btn-download-image-card').forEach(btn => {
-        btn.addEventListener('click', (e) => {
+        const dlImgBtn = e.target.closest('.btn-download-image-card');
+        if (dlImgBtn) {
           e.stopPropagation();
           downloadImageFile(
-            decodeURIComponent(btn.getAttribute('data-img')),
-            decodeURIComponent(btn.getAttribute('data-name'))
+            decodeURIComponent(dlImgBtn.getAttribute('data-img') || ''),
+            decodeURIComponent(dlImgBtn.getAttribute('data-name') || ''),
+            Number(dlImgBtn.getAttribute('data-size') || 0)
           );
-        });
-      });
+          return;
+        }
 
-      document.querySelectorAll('.btn-download-file-card').forEach(btn => {
-        btn.addEventListener('click', (e) => {
+        const dlFileBtn = e.target.closest('.btn-download-file-card, .msg-file-tile');
+        if (dlFileBtn) {
+          if (STATE.selectMode && dlFileBtn.classList.contains('msg-file-tile')) {
+            e.preventDefault();
+            const card = dlFileBtn.closest('.msg-card');
+            if (card) toggleSelectId(card.getAttribute('data-id'));
+            return;
+          }
+          e.preventDefault();
           e.stopPropagation();
-          const fileUrl = decodeURIComponent(btn.getAttribute('data-url'));
-          const name = decodeURIComponent(btn.getAttribute('data-name'));
-          const a = document.createElement('a');
-          a.href = fileUrl;
-          a.download = name;
-          document.body.appendChild(a);
-          a.click();
-          document.body.removeChild(a);
-          showToast('已开始下载 ' + name, 'success');
-        });
-      });
+          startResumableDownload({
+            url: decodeURIComponent(dlFileBtn.getAttribute('data-url') || ''),
+            filename: decodeURIComponent(dlFileBtn.getAttribute('data-name') || 'file'),
+            totalSize: Number(dlFileBtn.getAttribute('data-size') || 0),
+          });
+          return;
+        }
 
-      // Lightbox Trigger
-      document.querySelectorAll('.msg-image-wrap').forEach(wrap => {
-        wrap.addEventListener('click', (e) => {
-          if (STATE.selectMode) return;
+        // 10. Lightbox Trigger
+        const imgWrap = e.target.closest('.msg-image-wrap');
+        if (imgWrap && !STATE.selectMode) {
           e.stopPropagation();
           openLightbox(
-            decodeURIComponent(wrap.getAttribute('data-img')),
-            decodeURIComponent(wrap.getAttribute('data-name'))
+            decodeURIComponent(imgWrap.getAttribute('data-img') || ''),
+            decodeURIComponent(imgWrap.getAttribute('data-name') || '')
           );
-        });
-      });
+          return;
+        }
 
-      // Inline Two-Tap Single Delete (Zero blocking confirm() dialog!)
-      document.querySelectorAll('.btn-single-delete').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
+        // 11. Inline Two-Tap Single Delete
+        const delBtn = e.target.closest('.btn-single-delete');
+        if (delBtn) {
           e.stopPropagation();
-          const id = btn.getAttribute('data-id');
+          const id = delBtn.getAttribute('data-id');
 
           if (STATE.armedDeleteId !== id) {
-            // Disarm any previous button
-            document.querySelectorAll('.btn-single-delete.confirm-armed').forEach(other => {
+            streamFeed.querySelectorAll('.btn-single-delete.confirm-armed').forEach(other => {
               other.classList.remove('confirm-armed');
-              other.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
+              other.innerHTML = DELETE_SVG;
             });
             clearTimeout(STATE.armedDeleteTimer);
             STATE.armedDeleteId = id;
-            btn.classList.add('confirm-armed');
-            btn.innerHTML = '<span>确认?</span>';
+            delBtn.classList.add('confirm-armed');
+            delBtn.innerHTML = '<span>确认?</span>';
             haptic(10);
             STATE.armedDeleteTimer = setTimeout(() => {
               if (STATE.armedDeleteId === id) STATE.armedDeleteId = null;
-              if (btn.isConnected) {
-                btn.classList.remove('confirm-armed');
-                btn.innerHTML = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>';
+              if (delBtn.isConnected) {
+                delBtn.classList.remove('confirm-armed');
+                delBtn.innerHTML = DELETE_SVG;
               }
             }, 3000);
             return;
@@ -5029,7 +6801,7 @@ export function renderHTML(options = {}) {
 
           clearTimeout(STATE.armedDeleteTimer);
           STATE.armedDeleteId = null;
-          btn.disabled = true;
+          delBtn.disabled = true;
           try {
             await apiRequest('/api/messages/' + id, 'DELETE');
             haptic(12);
@@ -5038,32 +6810,54 @@ export function renderHTML(options = {}) {
             STATE.expandedIds.delete(id);
             await fetchMessages(true);
           } catch (err) {
-            btn.disabled = false;
+            delBtn.disabled = false;
             showToast('删除失败: ' + err.message, 'error');
           }
-        });
+          return;
+        }
+
+        // 12. Multi-Select Card Body Click
+        if (STATE.selectMode) {
+          const card = e.target.closest('.msg-card');
+          if (card && !e.target.closest('a') && !e.target.closest('button') && !e.target.closest('input')) {
+            toggleSelectId(card.getAttribute('data-id'));
+          }
+        }
       });
 
-      // Multi-select Card Click
-      if (STATE.selectMode) {
-        document.querySelectorAll('.msg-card').forEach(card => {
-          card.addEventListener('click', (e) => {
-            if (e.target.closest('a') || e.target.closest('button') || e.target.closest('input')) return;
-            toggleSelectId(card.getAttribute('data-id'));
-          });
-        });
+      // Double-click text card body to copy full text instantly (Desktop UX boost)
+      streamFeed.addEventListener('dblclick', async (e) => {
+        if (STATE.selectMode) return;
+        const contentEl = e.target.closest('.msg-content');
+        if (!contentEl || e.target.closest('a')) return;
+        const id = contentEl.getAttribute('data-id');
+        const msg = STATE.messages.find(m => m.id === id);
+        if (!msg || !msg.content || msg.content.startsWith('data:image/')) return;
 
-        document.querySelectorAll('.item-select-cb').forEach(cb => {
-          cb.addEventListener('change', (e) => {
-            e.stopPropagation();
-            const id = cb.getAttribute('data-id');
-            if (cb.checked) STATE.selectedIds.add(id);
-            else STATE.selectedIds.delete(id);
-            syncSelectionState();
-          });
-        });
-      }
-    }
+        try {
+          const sel = window.getSelection();
+          if (sel) sel.removeAllRanges();
+        } catch (_) {}
+
+        await copyTextQuietly(msg.content, '已双击复制全文（局部提取可点「部分复制」）');
+        const card = contentEl.closest('.msg-card');
+        if (card) {
+          card.classList.add('dbl-copied');
+          setTimeout(() => card.classList.remove('dbl-copied'), 650);
+        }
+      });
+
+      // Multi-Select Checkbox Change Delegation
+      streamFeed.addEventListener('change', (e) => {
+        const cb = e.target.closest('.item-select-cb');
+        if (!cb) return;
+        e.stopPropagation();
+        const id = cb.getAttribute('data-id');
+        if (cb.checked) STATE.selectedIds.add(id);
+        else STATE.selectedIds.delete(id);
+        syncSelectionState();
+      });
+    })();
 
     function toggleSelectId(id) {
       if (STATE.selectedIds.has(id)) STATE.selectedIds.delete(id);
@@ -5072,31 +6866,85 @@ export function renderHTML(options = {}) {
       syncSelectionState();
     }
 
-    // ===== Segmented Filter & Search =====
+    // ===== Segmented Filter, Debounced Search & Progressive Render Observer =====
     document.querySelectorAll('.seg-btn').forEach(btn => {
       btn.addEventListener('click', () => {
         const next = btn.getAttribute('data-filter') || 'all';
         if (STATE.filterType === next) return;
         STATE.filterType = next;
+        STATE.renderedBatchLimit = RENDER_BATCH_STEP;
         document.querySelectorAll('.seg-btn').forEach(b => {
           const active = b.getAttribute('data-filter') === next;
           b.classList.toggle('active', active);
           b.setAttribute('aria-selected', active ? 'true' : 'false');
         });
         haptic(6);
+        if (next !== 'all' && STATE.hasMore && !STATE.loadingMore) {
+          loadMoreHistory(true);
+        }
         renderFeed();
       });
     });
 
     searchInput.addEventListener('input', (e) => {
-      STATE.searchQuery = e.target.value.trim();
-      btnSearchClear.style.display = STATE.searchQuery ? 'inline-flex' : 'none';
-      renderFeed();
+      const val = e.target.value.trim();
+      btnSearchClear.style.display = val ? 'inline-flex' : 'none';
+      if (STATE.searchDebounceTimer) clearTimeout(STATE.searchDebounceTimer);
+      STATE.searchDebounceTimer = setTimeout(() => {
+        STATE.searchQuery = val;
+        STATE.renderedBatchLimit = RENDER_BATCH_STEP;
+        if (STATE.searchQuery && STATE.hasMore && !STATE.loadingMore) {
+          loadMoreHistory(true);
+        }
+        renderFeed();
+      }, 140);
     });
 
+    function expandRenderBatch() {
+      const totalFiltered = getFilteredMessages().length;
+      if (STATE.renderedBatchLimit < totalFiltered) {
+        STATE.renderedBatchLimit += RENDER_BATCH_STEP;
+        renderFeed();
+      }
+    }
+
+    if (btnRenderNextBatch) {
+      btnRenderNextBatch.addEventListener('click', expandRenderBatch);
+    }
+    if (renderBatchSentinel && 'IntersectionObserver' in window) {
+      const batchObserver = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && STATE.authenticated) {
+            expandRenderBatch();
+          }
+        }
+      }, { rootMargin: '420px 0px' });
+      batchObserver.observe(renderBatchSentinel);
+    }
+
+    const btnLoadMoreEl = document.getElementById('btnLoadMore');
+    const btnLoadAllEl = document.getElementById('btnLoadAll');
+    if (btnLoadMoreEl) btnLoadMoreEl.addEventListener('click', () => loadMoreHistory(false));
+    if (btnLoadAllEl) btnLoadAllEl.addEventListener('click', () => loadMoreHistory(true));
+
+    // 触底自动无感加载更多（超过 1000 条时滚动到列表底部自动续拉，无需手点）
+    const loadMoreBarEl = document.getElementById('loadMoreBar');
+    if (loadMoreBarEl && 'IntersectionObserver' in window) {
+      const loadMoreObserver = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting && STATE.authenticated && STATE.hasMore && !STATE.loadingMore) {
+            loadMoreHistory(false);
+          }
+        }
+      }, { rootMargin: '260px 0px' });
+      loadMoreObserver.observe(loadMoreBarEl);
+    }
+
     btnSearchClear.addEventListener('click', () => {
+      if (STATE.searchDebounceTimer) clearTimeout(STATE.searchDebounceTimer);
       searchInput.value = '';
       STATE.searchQuery = '';
+      STATE.renderedBatchLimit = RENDER_BATCH_STEP;
       btnSearchClear.style.display = 'none';
       searchInput.focus();
       renderFeed();
@@ -5112,6 +6960,7 @@ export function renderHTML(options = {}) {
     });
 
     function updateSelectionBar() {
+      document.body.classList.toggle('select-bar-open', !!STATE.selectMode);
       if (!STATE.selectMode) {
         selectionBar.classList.remove('active');
         return;
@@ -5309,6 +7158,7 @@ export function renderHTML(options = {}) {
         fallbackCopy(text);
       }
     }
+    const copyText = copyTextQuietly;
 
     function setActivePillGroup(containerId, val) {
       const box = document.getElementById(containerId);
@@ -5684,6 +7534,230 @@ export function renderHTML(options = {}) {
     btnCloseSecurityModal.addEventListener('click', () => securityModal.classList.remove('active'));
     securityModal.addEventListener('click', (e) => {
       if (e.target === securityModal) securityModal.classList.remove('active');
+    });
+
+    // ===== Partial / Selective Copy Modal Logic =====
+    const partialCopyModal = document.getElementById('partialCopyModal');
+    const pcTotalChars = document.getElementById('pcTotalChars');
+    const btnClosePartialCopy = document.getElementById('btnClosePartialCopy');
+    const pcSegBar = document.getElementById('pcSegBar');
+    const pcTabLines = document.getElementById('pcTabLines');
+    const pcTabTokens = document.getElementById('pcTabTokens');
+    const pcHintText = document.getElementById('pcHintText');
+    const pcFreeWrap = document.getElementById('pcFreeWrap');
+    const pcLinesWrap = document.getElementById('pcLinesWrap');
+    const pcTokensWrap = document.getElementById('pcTokensWrap');
+    const pcFreeTextarea = document.getElementById('pcFreeTextarea');
+    const pcLinesList = document.getElementById('pcLinesList');
+    const pcTokensList = document.getElementById('pcTokensList');
+    const pcPreviewBox = document.getElementById('pcPreviewBox');
+    const pcPreviewText = document.getElementById('pcPreviewText');
+    const btnPcClear = document.getElementById('btnPcClear');
+    const btnPcCopyAll = document.getElementById('btnPcCopyAll');
+    const btnPcCopySelected = document.getElementById('btnPcCopySelected');
+
+    const PC_STATE = {
+      text: '',
+      mode: 'free',
+      lines: [],
+      tokens: [],
+      selectedLines: new Set(),
+      selectedTokens: new Set(),
+    };
+
+    function splitLinesForPartialCopy(text) {
+      return String(text || '').replace(/\\r\\n/g, '\\n').replace(/\\r/g, '\\n').split('\\n').map(s => s.trim()).filter(Boolean);
+    }
+
+    function tokenizeForPartialCopy(text, maxTokens = 240) {
+      const re = new RegExp('https?:\\\\/\\\\/[^\\\\s<>"\\x27）)\\\\]\\\\}]+|[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\\\.[A-Za-z]{2,}|[A-Za-z0-9_./:@#\\\\-+~=%]+|[\\\\u4E00-\\\\u9FFF\\\\u3400-\\\\u4DBF]+', 'g');
+      const out = [];
+      let m;
+      while ((m = re.exec(String(text || ''))) !== null) {
+        let tok = m[0];
+        while (tok.length && '.,;!?:)]}）'.includes(tok[tok.length - 1])) tok = tok.slice(0, -1);
+        while (tok.length && '([{（'.includes(tok[0])) tok = tok.slice(1);
+        if (!tok) continue;
+        out.push(tok);
+        if (out.length >= maxTokens) break;
+      }
+      return out;
+    }
+
+    function joinSelectedPartialTokens(tokens, idxSet) {
+      const sorted = [...idxSet].sort((a, b) => a - b);
+      let out = '';
+      for (let i = 0; i < sorted.length; i++) {
+        const cur = tokens[sorted[i]];
+        if (!cur) continue;
+        if (out.length > 0) {
+          const prevCode = out.charCodeAt(out.length - 1);
+          const curCode = cur.charCodeAt(0);
+          if (prevCode < 128 && curCode < 128) out += ' ';
+        }
+        out += cur;
+      }
+      return out;
+    }
+
+    function getCurrentPartialSelection() {
+      if (PC_STATE.mode === 'free') {
+        const start = pcFreeTextarea.selectionStart || 0;
+        const end = pcFreeTextarea.selectionEnd || 0;
+        return end > start ? PC_STATE.text.slice(start, end) : '';
+      }
+      if (PC_STATE.mode === 'lines') {
+        return [...PC_STATE.selectedLines].sort((a, b) => a - b).map(i => PC_STATE.lines[i]).filter(Boolean).join('\\n');
+      }
+      return joinSelectedPartialTokens(PC_STATE.tokens, PC_STATE.selectedTokens);
+    }
+
+    function updatePartialCopyControls() {
+      const picked = getCurrentPartialSelection();
+      const hasSel = picked.length > 0;
+      btnPcClear.disabled = !hasSel;
+      btnPcCopySelected.disabled = !hasSel;
+
+      if (!hasSel) {
+        btnPcCopySelected.textContent = PC_STATE.mode === 'free'
+          ? '请划选所需文字'
+          : (PC_STATE.mode === 'lines' ? '请点选需要的行' : '请点选需要的词块');
+      } else if (PC_STATE.mode === 'lines') {
+        btnPcCopySelected.textContent = '复制已选 ' + PC_STATE.selectedLines.size + ' 行 (' + picked.length + ' 字)';
+      } else if (PC_STATE.mode === 'tokens') {
+        btnPcCopySelected.textContent = '复制已选 ' + PC_STATE.selectedTokens.size + ' 项 (' + picked.length + ' 字)';
+      } else {
+        btnPcCopySelected.textContent = '复制已选 (' + picked.length + ' 字)';
+      }
+
+      if (PC_STATE.mode !== 'free' && hasSel) {
+        pcPreviewText.textContent = picked;
+        pcPreviewBox.classList.add('visible');
+      } else {
+        pcPreviewBox.classList.remove('visible');
+      }
+    }
+
+    function setPartialCopyMode(mode) {
+      PC_STATE.mode = mode;
+      pcSegBar.querySelectorAll('.pc-seg-btn').forEach(b => {
+        b.classList.toggle('active', b.getAttribute('data-mode') === mode);
+      });
+      pcFreeWrap.style.display = mode === 'free' ? 'block' : 'none';
+      pcLinesWrap.style.display = mode === 'lines' ? 'block' : 'none';
+      pcTokensWrap.style.display = mode === 'tokens' ? 'block' : 'none';
+      pcHintText.textContent = mode === 'free'
+        ? '用鼠标或手指划选所需片段，然后点下方按钮一键复制。'
+        : (mode === 'lines' ? '轻点单行或多行（支持跳行选），按原文顺序自动换行拼接。' : '轻点需要提取的词块、网址或验证码，自动按顺序拼接。');
+      updatePartialCopyControls();
+    }
+
+    function renderPartialCopyLists() {
+      pcLinesList.innerHTML = PC_STATE.lines.length === 0
+        ? '<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:13px;">没有可选文本行</div>'
+        : PC_STATE.lines.map((line, i) => {
+            const sel = PC_STATE.selectedLines.has(i);
+            return '<button type="button" class="pc-line-item' + (sel ? ' selected' : '') + '" data-idx="' + i + '">'
+              + '<span class="pc-line-num">' + (sel ? '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' : (i + 1)) + '</span>'
+              + '<span style="flex:1;min-width:0;">' + escapeHtml(line) + '</span>'
+              + '</button>';
+          }).join('');
+
+      pcTokensList.innerHTML = PC_STATE.tokens.length === 0
+        ? '<div style="padding:18px;text-align:center;color:var(--text-muted);font-size:13px;">未能提取出分词片段，请切回「自由划选」</div>'
+        : PC_STATE.tokens.map((tok, i) => {
+            const sel = PC_STATE.selectedTokens.has(i);
+            return '<button type="button" class="pc-token-chip' + (sel ? ' selected' : '') + '" data-idx="' + i + '">'
+              + escapeHtml(tok)
+              + '</button>';
+          }).join('');
+    }
+
+    function openPartialCopyModal(msgId) {
+      const msg = STATE.messages.find(m => m.id === msgId);
+      const rawText = (msg && msg.content && !msg.content.startsWith('data:image/')) ? msg.content : '';
+      if (!rawText.trim()) return;
+      PC_STATE.text = rawText;
+      PC_STATE.lines = splitLinesForPartialCopy(rawText);
+      PC_STATE.tokens = tokenizeForPartialCopy(rawText);
+      PC_STATE.selectedLines = new Set();
+      PC_STATE.selectedTokens = new Set();
+
+      pcTotalChars.textContent = '共 ' + rawText.length + ' 字';
+      pcTabLines.textContent = '按行 (' + PC_STATE.lines.length + ')';
+      pcTabTokens.textContent = '分词 (' + PC_STATE.tokens.length + ')';
+      pcFreeTextarea.value = rawText;
+      pcFreeTextarea.classList.toggle('is-code', looksLikeCode(rawText));
+      pcFreeTextarea.setSelectionRange(0, 0);
+      renderPartialCopyLists();
+      setPartialCopyMode('free');
+      partialCopyModal.classList.add('active');
+    }
+
+    pcSegBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('.pc-seg-btn');
+      if (!btn) return;
+      setPartialCopyMode(btn.getAttribute('data-mode') || 'free');
+    });
+
+    pcLinesList.addEventListener('click', (e) => {
+      const item = e.target.closest('.pc-line-item');
+      if (!item) return;
+      const idx = parseInt(item.getAttribute('data-idx'), 10);
+      if (PC_STATE.selectedLines.has(idx)) PC_STATE.selectedLines.delete(idx);
+      else PC_STATE.selectedLines.add(idx);
+      renderPartialCopyLists();
+      updatePartialCopyControls();
+    });
+
+    pcTokensList.addEventListener('click', (e) => {
+      const chip = e.target.closest('.pc-token-chip');
+      if (!chip) return;
+      const idx = parseInt(chip.getAttribute('data-idx'), 10);
+      if (PC_STATE.selectedTokens.has(idx)) PC_STATE.selectedTokens.delete(idx);
+      else PC_STATE.selectedTokens.add(idx);
+      renderPartialCopyLists();
+      updatePartialCopyControls();
+    });
+
+    ['select', 'keyup', 'mouseup', 'touchend'].forEach(evt => {
+      pcFreeTextarea.addEventListener(evt, updatePartialCopyControls);
+    });
+    document.addEventListener('selectionchange', () => {
+      if (partialCopyModal.classList.contains('active') && PC_STATE.mode === 'free') {
+        updatePartialCopyControls();
+      }
+    });
+
+    btnPcClear.addEventListener('click', () => {
+      if (PC_STATE.mode === 'free') {
+        pcFreeTextarea.setSelectionRange(0, 0);
+      } else if (PC_STATE.mode === 'lines') {
+        PC_STATE.selectedLines.clear();
+        renderPartialCopyLists();
+      } else {
+        PC_STATE.selectedTokens.clear();
+        renderPartialCopyLists();
+      }
+      updatePartialCopyControls();
+    });
+
+    btnPcCopyAll.addEventListener('click', async () => {
+      if (!PC_STATE.text) return;
+      await copyText(PC_STATE.text, '已复制全文 (' + PC_STATE.text.length + ' 字)');
+      partialCopyModal.classList.remove('active');
+    });
+
+    btnPcCopySelected.addEventListener('click', async () => {
+      const picked = getCurrentPartialSelection();
+      if (!picked) return;
+      await copyText(picked, '已复制已选部分 (' + picked.length + ' 字)');
+      partialCopyModal.classList.remove('active');
+    });
+
+    btnClosePartialCopy.addEventListener('click', () => partialCopyModal.classList.remove('active'));
+    partialCopyModal.addEventListener('click', (e) => {
+      if (e.target === partialCopyModal) partialCopyModal.classList.remove('active');
     });
 
     // Boot

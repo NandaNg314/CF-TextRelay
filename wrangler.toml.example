@@ -1,25 +1,25 @@
 name = "cf-text-relay"
-main = "src/index.js"
+main = "src/app.js"
 compatibility_date = "2024-03-20"
 
 [vars]
-# 初始访问密码（生产环境更推荐使用 `npx wrangler secret put AUTH_PASSWORD`，也可登录后在「安全中心」在线升级为 PBKDF2-SHA256 哈希）
-AUTH_PASSWORD = "your_secure_password"
-
-# （可选）独立只读访客分享域名：配置后仅在访客域响应 /s/:token，根路径返回 404，彻底与管理域隔离；留空则复用当前域名
+# Maximum upload size in MB (files larger than 8 MB use resumable R2 multipart upload)
+MAX_UPLOAD_MB = "500"
+# Storage backend: "r2" on Cloudflare Workers
+STORAGE_BACKEND = "r2"
+# Optional isolated read-only guest share domain. When unset, /s/:token is served on the main domain.
 # SHARE_DOMAIN = "share.example.com"
 
 [[d1_databases]]
 binding = "DB"
 database_name = "info-db"
-database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" # 运行 npx wrangler d1 create info-db 后填入生成的 ID
+database_id = "xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
 
-# （可选推荐）Cloudflare R2 对象存储主桶，用于存放原图与文件（亚洲用户推荐建桶时指定 --location=apac）
 [[r2_buckets]]
 binding = "BUCKET"
-bucket_name = "your-r2-bucket-name" # 填入你在 Cloudflare 创建的 R2 存储桶名称
+bucket_name = "your-r2-bucket-name"
 
-# （可选）旧 R2 存储桶只读兜底绑定：跨区域迁移（如 WNAM -> APAC）时可临时保留旧桶实现零停机双读与同步删除
+# Optional legacy R2 bucket fallback for zero-downtime migration (read fallback + mirrored deletes)
 # [[r2_buckets]]
 # binding = "LEGACY_BUCKET"
 # bucket_name = "your-legacy-r2-bucket-name"

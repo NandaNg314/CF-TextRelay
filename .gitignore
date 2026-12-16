@@ -4,16 +4,26 @@ node_modules/
 # Cloudflare Wrangler local state & private configuration
 .wrangler/
 wrangler.toml
+.dev.vars
+.dev.vars.*
+
+# Runtime secrets & local state
+.env
+.env.*
+!.env.example
+/data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+.DS_Store
+Thumbs.db
 
 # Build output
 dist/
 
-# Logs & Temp
-*.log
-.DS_Store
-Thumbs.db
-temp-*
-*.sqlite
+# Local test artifacts & screenshots
 .playwright-mcp/
 *-preview.png
 cf-light-desktop.png

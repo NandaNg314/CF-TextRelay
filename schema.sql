@@ -1,3 +1,5 @@
+-- CF-TextRelay SQLite Schema (100% 兼容原 D1 表结构，支持平滑迁移)
+
 CREATE TABLE IF NOT EXISTS messages (
   id TEXT PRIMARY KEY,
   content TEXT NOT NULL,
@@ -7,10 +9,12 @@ CREATE TABLE IF NOT EXISTS messages (
   file_size INTEGER,
   mime_type TEXT,
   pinned INTEGER DEFAULT 0,
+  starred INTEGER DEFAULT 0,
   created_at INTEGER NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages(pinned DESC, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_messages_starred_created ON messages(starred DESC, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS shares (
   token TEXT PRIMARY KEY,

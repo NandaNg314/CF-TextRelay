@@ -74,6 +74,7 @@ const SHARED_STYLES = `
     --fill-subtle: rgba(0, 0, 0, 0.04);
     --separator: rgba(0, 0, 0, 0.06);
     --green: #30D158;
+    --amber: #FF9F0A;
     --red: #FF3B30;
     --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
     --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
@@ -336,6 +337,109 @@ const SHARED_STYLES = `
     z-index: 99;
   }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  .dl-panel {
+    width: 100%;
+    border-radius: 14px;
+    border: 1px solid var(--card-border);
+    background: var(--fill-subtle);
+    padding: 13px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .dl-panel[hidden] { display: none; }
+  .dl-head-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-width: 0;
+    font-size: 12.5px;
+  }
+  .dl-status-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+    color: var(--text-main);
+    font-weight: 500;
+  }
+  .dl-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--accent);
+    flex-shrink: 0;
+  }
+  .dl-dot.is-paused { background: var(--amber); }
+  .dl-dot.is-done { background: var(--green); }
+  .dl-dot.is-error { background: var(--red); }
+  .dl-pct {
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+    color: var(--text-main);
+    white-space: nowrap;
+  }
+  .dl-bar-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 999px;
+    background: var(--separator);
+    overflow: hidden;
+  }
+  .dl-bar-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 999px;
+    background: var(--accent);
+    transition: width 0.16s var(--ease), background-color 0.2s var(--ease);
+  }
+  .dl-bar-fill.is-paused { background: var(--amber); }
+  .dl-bar-fill.is-done { background: var(--green); }
+  .dl-bar-fill.is-error { background: var(--red); }
+  .dl-foot-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .dl-metrics {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    min-width: 0;
+  }
+  .dl-controls {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .dl-ctrl-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 8px;
+    border: 1px solid var(--btn-border);
+    background: var(--btn-bg);
+    color: var(--text-main);
+    font-size: 12px;
+    font-weight: 500;
+    font-family: inherit;
+    cursor: pointer;
+    transition: background-color 0.15s var(--ease), transform 0.12s var(--ease);
+    white-space: nowrap;
+  }
+  .dl-ctrl-btn:hover { background: var(--btn-bg-hover); }
+  .dl-ctrl-btn:active { transform: scale(0.98); }
   @media (max-width: 520px) {
     .shell { padding: 16px; border-radius: 16px; }
     .actions .btn { flex: 1 1 auto; }
@@ -482,25 +586,67 @@ export function renderShareLandingPage({ share, message, displayName, downloadNa
 
     ${!isImage && !hasText ? `
       <div style="padding: 18px 16px; border-radius: 14px; background: var(--fill-subtle); border: 1px solid var(--card-border); font-size: 13.5px; color: var(--text-muted);">
-        二进制或压缩包文件无法在线预览，请点击下方按钮直接下载原文件。
+        二进制或压缩包文件无法在线预览，请点击下方按钮直接下载原文件（支持实时测速与断点续传）。
       </div>
     ` : ''}
 
-    <div class="actions">
-      <a class="btn btn-primary" href="${rawDownloadUrl}" download="${escapeHtml(downloadName)}">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-          <polyline points="7 10 12 15 17 10"/>
-          <line x1="12" y1="15" x2="12" y2="3"/>
-        </svg>
-        ${isImage ? '保存原图' : (isFile ? '下载原文件' : '下载 .txt 文件')}
-      </a>
+    ${(isImage || isFile) ? `
+      <section class="dl-panel" id="dlPanel" hidden aria-live="polite">
+        <div class="dl-head-row">
+          <div class="dl-status-wrap">
+            <span class="dl-dot" id="dlDot"></span>
+            <span id="dlStatusText">准备下载</span>
+          </div>
+          <span class="dl-pct" id="dlPct">0%</span>
+        </div>
+        <div class="dl-bar-track">
+          <div class="dl-bar-fill" id="dlBarFill"></div>
+        </div>
+        <div class="dl-foot-row">
+          <div class="dl-metrics">
+            <span id="dlBytesText">0 B</span>
+            <span id="dlSpeedText">--</span>
+            <span id="dlEtaText"></span>
+          </div>
+          <div class="dl-controls">
+            <button type="button" class="dl-ctrl-btn" id="btnDlToggle">暂停</button>
+            <button type="button" class="dl-ctrl-btn" id="btnDlCancel">取消</button>
+          </div>
+        </div>
+      </section>
+    ` : ''}
 
-      ${!isImage && !isFile ? `
+    <div class="actions">
+      ${(isImage || isFile) ? `
+        <button type="button" class="btn btn-primary" id="btnStreamDownload">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span id="btnStreamDownloadLabel">${isImage ? '保存原图' : '下载原文件'}</span>
+        </button>
+        <a class="btn" href="${rawDownloadUrl}" download="${escapeHtml(downloadName)}" id="btnDirectDownload" title="交由浏览器或系统下载器接管">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+            <polyline points="15 3 21 3 21 9"/>
+            <line x1="10" y1="14" x2="21" y2="3"/>
+          </svg>
+          浏览器直下
+        </a>
+      ` : `
+        <a class="btn btn-primary" href="${rawDownloadUrl}" download="${escapeHtml(downloadName)}">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          下载 .txt 文件
+        </a>
         <a class="btn" href="/s/${tokenEnc}/raw?dl=1&enc=${share.encoding === 'utf8' ? 'utf8-bom' : 'utf8'}" download="${escapeHtml(downloadName)}" title="切换另一种 UTF-8 编码下载">
           ${share.encoding === 'utf8' ? '下载 BOM 通用版' : '下载无 BOM 代码版'}
         </a>
-      ` : ''}
+      `}
 
       ${hasText ? `
         <button type="button" class="btn" id="btnCopyAll">
@@ -513,31 +659,307 @@ export function renderShareLandingPage({ share, message, displayName, downloadNa
       ` : ''}
     </div>
   </main>
-  ${hasText ? `
+  ${(hasText || isImage || isFile) ? `
   <script>
-    const rawContent = ${JSON.stringify(rawText).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')};
     const toast = document.getElementById('toast');
+    let toastTimer = null;
     function showTip(msg) {
+      if (!toast) return;
       toast.textContent = msg;
       toast.classList.add('show');
-      setTimeout(() => toast.classList.remove('show'), 2000);
+      if (toastTimer) clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
     }
-    document.getElementById('btnCopyAll').addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(rawContent);
-        showTip('已复制到剪贴板');
-      } catch (_) {
-        const ta = document.createElement('textarea');
-        ta.value = rawContent;
-        ta.style.position = 'fixed';
-        ta.style.left = '-9999px';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        showTip('已复制到剪贴板');
+    ${hasText ? `
+    const rawContent = ${JSON.stringify(rawText).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029')};
+    const btnCopyAll = document.getElementById('btnCopyAll');
+    if (btnCopyAll) {
+      btnCopyAll.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(rawContent);
+          showTip('已复制到剪贴板');
+        } catch (_) {
+          const ta = document.createElement('textarea');
+          ta.value = rawContent;
+          ta.style.position = 'fixed';
+          ta.style.left = '-9999px';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          showTip('已复制到剪贴板');
+        }
+      });
+    }` : ''}
+    ${(isImage || isFile) ? `
+    (() => {
+      const DL_URL = ${JSON.stringify(rawDownloadUrl).replace(/</g, '\\u003c')};
+      const DL_NAME = ${JSON.stringify(downloadName || displayName || 'download').replace(/</g, '\\u003c')};
+      const KNOWN_SIZE = ${Number(message.file_size || 0)};
+      const DEFAULT_LABEL = ${JSON.stringify(isImage ? '保存原图' : '下载原文件')};
+      const MAX_IN_MEMORY = 520 * 1024 * 1024;
+
+      const btnStart = document.getElementById('btnStreamDownload');
+      const btnStartLabel = document.getElementById('btnStreamDownloadLabel');
+      const btnDirect = document.getElementById('btnDirectDownload');
+      const panel = document.getElementById('dlPanel');
+      const dot = document.getElementById('dlDot');
+      const statusText = document.getElementById('dlStatusText');
+      const pctEl = document.getElementById('dlPct');
+      const barFill = document.getElementById('dlBarFill');
+      const bytesText = document.getElementById('dlBytesText');
+      const speedText = document.getElementById('dlSpeedText');
+      const etaText = document.getElementById('dlEtaText');
+      const btnToggle = document.getElementById('btnDlToggle');
+      const btnCancel = document.getElementById('btnDlCancel');
+      if (!btnStart || !panel) return;
+
+      const state = {
+        status: 'idle',
+        chunks: [],
+        loaded: 0,
+        total: KNOWN_SIZE > 0 ? KNOWN_SIZE : 0,
+        mimeType: ${JSON.stringify(message.mime_type || 'application/octet-stream').replace(/</g, '\\u003c')},
+        controller: null,
+        samples: [],
+        speedBps: 0,
+      };
+
+      function fmtBytes(b) {
+        if (!b || b <= 0) return '0 B';
+        const k = 1024;
+        const units = ['B', 'KB', 'MB', 'GB'];
+        const i = Math.min(units.length - 1, Math.floor(Math.log(b) / Math.log(k)));
+        return (b / Math.pow(k, i)).toFixed(i >= 2 ? 2 : 1) + ' ' + units[i];
       }
-    });
+      function fmtSpeed(bps) {
+        if (!bps || bps <= 0) return '测速中...';
+        return fmtBytes(bps) + '/s';
+      }
+      function fmtEta(sec) {
+        if (!isFinite(sec) || sec <= 0 || sec > 86400) return '';
+        const s = Math.ceil(sec);
+        if (s < 60) return '约 ' + s + ' 秒';
+        const m = Math.floor(s / 60);
+        const r = s % 60;
+        return '约 ' + m + ' 分 ' + r + ' 秒';
+      }
+
+      function renderProgress() {
+        if (state.status === 'idle') {
+          panel.hidden = true;
+          btnStartLabel.textContent = DEFAULT_LABEL;
+          return;
+        }
+        panel.hidden = false;
+        const pct = state.total > 0 ? Math.min(100, Math.round((state.loaded / state.total) * 100)) : 0;
+        pctEl.textContent = state.total > 0 ? (pct + '%') : fmtBytes(state.loaded);
+        barFill.style.width = (state.status === 'done' ? 100 : pct) + '%';
+        barFill.className = 'dl-bar-fill' + (state.status === 'paused' ? ' is-paused' : state.status === 'done' ? ' is-done' : state.status === 'error' ? ' is-error' : '');
+        dot.className = 'dl-dot' + (state.status === 'paused' ? ' is-paused' : state.status === 'done' ? ' is-done' : state.status === 'error' ? ' is-error' : '');
+        bytesText.textContent = state.total > 0 ? (fmtBytes(state.loaded) + ' / ' + fmtBytes(state.total)) : fmtBytes(state.loaded);
+
+        if (state.status === 'running') {
+          statusText.textContent = state.loaded > 0 ? '正在下载（支持断点续传）' : '连接节点中...';
+          speedText.textContent = fmtSpeed(state.speedBps);
+          etaText.textContent = (state.total > state.loaded && state.speedBps > 0) ? fmtEta((state.total - state.loaded) / state.speedBps) : '';
+          btnToggle.hidden = false;
+          btnToggle.textContent = '暂停';
+          btnCancel.textContent = '取消';
+          btnStartLabel.textContent = '下载中 ' + (state.total > 0 ? pct + '%' : '');
+        } else if (state.status === 'paused') {
+          statusText.textContent = '已暂停，可随时断点续传';
+          speedText.textContent = '已暂停';
+          etaText.textContent = '';
+          btnToggle.hidden = false;
+          btnToggle.textContent = '继续下载';
+          btnCancel.textContent = '取消';
+          btnStartLabel.textContent = '继续下载 (' + pct + '%)';
+        } else if (state.status === 'done') {
+          statusText.textContent = '下载完成，已保存';
+          speedText.textContent = state.speedBps > 0 ? ('均速 ' + fmtSpeed(state.speedBps)) : '已完成';
+          etaText.textContent = '';
+          btnToggle.hidden = true;
+          btnCancel.textContent = '关闭';
+          btnStartLabel.textContent = '重新下载';
+        } else if (state.status === 'error') {
+          statusText.textContent = '下载中断，可点击重试续传';
+          speedText.textContent = '连接异常';
+          etaText.textContent = '';
+          btnToggle.hidden = false;
+          btnToggle.textContent = '重试续传';
+          btnCancel.textContent = '取消';
+          btnStartLabel.textContent = '重试续传';
+        }
+      }
+
+      function pushSample(now, loaded) {
+        state.samples.push({ t: now, b: loaded });
+        while (state.samples.length > 2 && now - state.samples[0].t > 1600) {
+          state.samples.shift();
+        }
+        const first = state.samples[0];
+        const dt = (now - first.t) / 1000;
+        if (dt >= 0.15) {
+          state.speedBps = Math.max(0, (loaded - first.b) / dt);
+        }
+      }
+
+      function saveCompletedBlob() {
+        const blob = new Blob(state.chunks, { type: state.mimeType || 'application/octet-stream' });
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.download = DL_NAME;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        state.chunks = [];
+      }
+
+      async function pumpDownload(resume) {
+        if (!resume) {
+          state.chunks = [];
+          state.loaded = 0;
+          state.total = KNOWN_SIZE > 0 ? KNOWN_SIZE : 0;
+        }
+        state.status = 'running';
+        state.samples = [{ t: performance.now(), b: state.loaded }];
+        state.speedBps = 0;
+        const controller = new AbortController();
+        state.controller = controller;
+        renderProgress();
+
+        const headers = {};
+        const requestedFrom = state.loaded;
+        if (requestedFrom > 0) {
+          headers['Range'] = 'bytes=' + requestedFrom + '-';
+        }
+
+        try {
+          const res = await fetch(DL_URL, { headers, signal: controller.signal, credentials: 'same-origin' });
+          if (res.status === 416 && state.total > 0 && state.loaded >= state.total) {
+            state.status = 'done';
+            saveCompletedBlob();
+            renderProgress();
+            showTip('文件已保存');
+            return;
+          }
+          if (!res.ok) {
+            throw new Error('HTTP ' + res.status);
+          }
+
+          const ct = res.headers.get('content-type');
+          if (ct) state.mimeType = ct.split(';')[0].trim();
+
+          if (res.status === 206) {
+            const cr = res.headers.get('content-range') || '';
+            const m = cr.match(/bytes\\s+(\\d+)-(\\d+)\\/(\\d+|\\*)/i);
+            if (m) {
+              const startPos = parseInt(m[1], 10);
+              if (startPos !== requestedFrom) {
+                state.chunks = [];
+                state.loaded = 0;
+              }
+              if (m[3] !== '*') {
+                state.total = parseInt(m[3], 10);
+              }
+            }
+          } else if (res.status === 200) {
+            if (requestedFrom > 0) {
+              state.chunks = [];
+              state.loaded = 0;
+            }
+            const cl = parseInt(res.headers.get('content-length') || '0', 10);
+            if (cl > 0) state.total = cl;
+          }
+
+          if (!res.body || typeof res.body.getReader !== 'function') {
+            const blob = await res.blob();
+            state.chunks = [blob];
+            state.loaded = blob.size;
+            state.total = blob.size;
+            state.status = 'done';
+            saveCompletedBlob();
+            renderProgress();
+            showTip('文件已保存');
+            return;
+          }
+
+          const reader = res.body.getReader();
+          let lastUi = 0;
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value && value.byteLength) {
+              state.chunks.push(value);
+              state.loaded += value.byteLength;
+              const now = performance.now();
+              pushSample(now, state.loaded);
+              if (now - lastUi >= 90) {
+                lastUi = now;
+                renderProgress();
+              }
+            }
+          }
+
+          if (state.total > 0 && state.loaded < state.total) {
+            throw new Error('流提前中断');
+          }
+          state.total = Math.max(state.total, state.loaded);
+          state.status = 'done';
+          saveCompletedBlob();
+          renderProgress();
+          showTip('文件下载完成');
+        } catch (err) {
+          if (controller.signal.aborted) {
+            return;
+          }
+          state.status = 'error';
+          renderProgress();
+          showTip('连接中断，可点击「重试续传」从断点继续');
+        } finally {
+          if (state.controller === controller) state.controller = null;
+        }
+      }
+
+      btnStart.addEventListener('click', () => {
+        if (KNOWN_SIZE > MAX_IN_MEMORY || typeof ReadableStream === 'undefined') {
+          if (btnDirect) btnDirect.click();
+          return;
+        }
+        if (state.status === 'running') {
+          state.status = 'paused';
+          if (state.controller) state.controller.abort();
+          renderProgress();
+          return;
+        }
+        if (state.status === 'paused' || state.status === 'error') {
+          pumpDownload(true);
+          return;
+        }
+        pumpDownload(false);
+      });
+
+      btnToggle.addEventListener('click', () => {
+        if (state.status === 'running') {
+          state.status = 'paused';
+          if (state.controller) state.controller.abort();
+          renderProgress();
+        } else if (state.status === 'paused' || state.status === 'error') {
+          pumpDownload(true);
+        }
+      });
+
+      btnCancel.addEventListener('click', () => {
+        if (state.controller) state.controller.abort();
+        state.chunks = [];
+        state.loaded = 0;
+        state.status = 'idle';
+        renderProgress();
+      });
+    })();` : ''}
   </script>` : ''}
 </body>
 </html>`;
